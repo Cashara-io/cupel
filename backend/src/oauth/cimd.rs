@@ -130,10 +130,16 @@ pub fn parse_metadata(client_id: &str, doc: &Value) -> Result<ClientMeta, String
     if doc.get("client_id").and_then(Value::as_str) != Some(client_id) {
         return Err("metadata client_id does not match the document URL".into());
     }
-    if let Some(m) = doc.get("token_endpoint_auth_method").and_then(Value::as_str)
-        && m != "none"
-    {
-        return Err("only token_endpoint_auth_method none is supported".into());
+    // This server authenticates no client at the token endpoint (PKCE only). A document may prefer
+    // another method as long as it says it can also work as a public client: ChatGPT's names
+    // `private_key_jwt` and lists `none` beside it, then uses whichever method we advertise.
+    let prefers_other = doc.get("token_endpoint_auth_method").and_then(Value::as_str).is_some_and(|m| m != "none");
+    let can_be_public = doc
+        .get("token_endpoint_auth_methods_supported")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|m| m.as_str() == Some("none")));
+    if prefers_other && !can_be_public {
+        return Err("this server only supports token_endpoint_auth_method none, which this client does not offer".into());
     }
     let redirect_uris = redirect_uris_from(doc)?;
     let host = Url::parse(client_id).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
@@ -298,6 +304,25 @@ mod tests {
         assert!(parse_metadata(id, &wrong_id).is_err());
         let secret = json!({"client_id": id, "redirect_uris": ["https://a.example/cb"], "token_endpoint_auth_method": "client_secret_basic"});
         assert!(parse_metadata(id, &secret).is_err());
+        // a client that cannot work as a public client is refused
+        let jwt_only = json!({"client_id": id, "redirect_uris": ["https://a.example/cb"], "token_endpoint_auth_method": "private_key_jwt", "token_endpoint_auth_methods_supported": ["private_key_jwt"]});
+        assert!(parse_metadata(id, &jwt_only).is_err());
+        // one that prefers another method but lists `none` is accepted: ChatGPT's document, as served on 2 Dec 2026
+        let chatgpt_id = "https://chatgpt.com/oauth/client.json";
+        let chatgpt = json!({
+            "client_id": chatgpt_id,
+            "client_uri": "https://chatgpt.com/",
+            "redirect_uris": ["https://chatgpt.com/connector_platform_oauth_redirect"],
+            "token_endpoint_auth_method": "private_key_jwt",
+            "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+            "grant_types": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+            "response_types": ["code"],
+            "client_name": "ChatGPT",
+            "token_endpoint_auth_signing_alg": "RS256",
+            "jwks_uri": "https://chatgpt.com/oauth/jwks.json",
+        });
+        let m = parse_metadata(chatgpt_id, &chatgpt).unwrap();
+        assert_eq!((m.name.as_str(), m.redirect_uris), ("ChatGPT", vec!["https://chatgpt.com/connector_platform_oauth_redirect".to_string()]));
         let none = json!({"client_id": id});
         assert!(parse_metadata(id, &none).is_err());
         // an http logo is dropped, a missing name falls back to the host
