@@ -149,10 +149,15 @@ with read-only tools, which can `recall` but not save. Sources:
 
 Admins can add **AI instructions** (a page under Advanced in the sidebar, shown to admins only):
 the instructions that tell agents when to recall and what to remember. An admin can view them,
-edit them, or reset them to the built-in default. It reaches agents three ways:
+edit them, or reset them to the built-in default. It reaches agents four ways:
 
 - **Every MCP client** gets it as the server's connection instructions, so an
   edit applies the next time the agent connects.
+- **The connect guides** (Home, then your AI app) include a step to copy it and
+  paste it into the app's own instructions (`~/.claude/CLAUDE.md`,
+  `~/.codex/AGENTS.md`, ChatGPT's custom instructions), because not every app
+  reads the connection instructions. A pasted copy does not update itself:
+  copy it again after an edit.
 - **Claude Code, Codex, Hermes** get a `skills/eunomia-memory/SKILL.md`
   (re-run `connect-agents.sh` to refresh the file copies).
 - **Claude Code** also gets two hooks in `~/.claude/settings.json`:
