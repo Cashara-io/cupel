@@ -14,6 +14,7 @@ import {
   EXAMPLE_QUESTION,
   GuideFrame,
   GuideStep,
+  InstructionsStep,
   Kbd,
   Note,
   OsPicker,
@@ -133,7 +134,7 @@ function ChatGptGuide({ app, url, onConfirmed }: { app: AiApp; url: string; onCo
             <dd>Sign in with {PRODUCT_NAME} (ChatGPT may call this OAuth)</dd>
           </dl>
           <CopyButton value={url} label="Copy server URL" size="sm" className="self-start" />
-          <Note>Review the warning, select I understand and want to continue, then choose Create as a plugin. There is nothing else to paste.</Note>
+          <Note>Review the warning, select I understand and want to continue, then choose Create as a plugin.</Note>
         </GuideStep>
         <GuideStep n={3} title="Approve access, then install">
           <p>
@@ -141,7 +142,8 @@ function ChatGptGuide({ app, url, onConfirmed }: { app: AiApp; url: string; onCo
             ChatGPT, find {PRODUCT_NAME} in your personal plugins and choose Install.
           </p>
         </GuideStep>
-        <GuideStep n={4} title={`Use ${PRODUCT_NAME} in a new chat`}>
+        <InstructionsStep n={4} app={app} />
+        <GuideStep n={5} title={`Use ${PRODUCT_NAME} in a new chat`}>
           <p>
             Start a new ChatGPT conversation. Type <Kbd>@</Kbd> and choose {PRODUCT_NAME} before asking your question, for example: &ldquo;{EXAMPLE_QUESTION}&rdquo;
           </p>
@@ -202,7 +204,8 @@ function TerminalGuide({ app, url, onConfirmed }: { app: AiApp; url: string; onC
             </>
           )}
         </GuideStep>
-        <GuideStep n={4} title={`Start a new ${app.name} session`}>
+        <InstructionsStep n={4} app={app} />
+        <GuideStep n={5} title={`Start a new ${app.name} session`}>
           <p>
             Close your current {app.name} session and open a new one. Then ask: &ldquo;{EXAMPLE_QUESTION}&rdquo;
           </p>
@@ -231,9 +234,13 @@ function OtherGuide({ app, url, onConfirmed }: { app: AiApp; url: string; onConf
           </p>
           <LocalNote url={url} />
         </GuideStep>
-        <GuideStep n={3} title="Approve and start a new conversation">
-          <p>Review the requested access and choose Allow. Follow your app&apos;s instructions to turn on {PRODUCT_NAME} in a new conversation.</p>
+        <GuideStep n={3} title="Approve access">
+          <p>Review the requested access and choose Allow. If your app has a switch for {PRODUCT_NAME}, turn it on.</p>
           <CopyButton value={details} label="Copy connection details" size="sm" className="btn-primary self-start" />
+        </GuideStep>
+        <InstructionsStep n={4} app={app} />
+        <GuideStep n={5} title="Check the connection">
+          <p>Start a new conversation and ask: &ldquo;{EXAMPLE_QUESTION}&rdquo;</p>
           <CheckConnection app={app} onConfirmed={onConfirmed} />
         </GuideStep>
         <TokenFallback initial="other" />

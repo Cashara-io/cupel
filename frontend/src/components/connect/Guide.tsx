@@ -7,6 +7,7 @@ import CopyButton from "@/components/bits/CopyButton";
 import PageHeader from "@/components/ui/PageHeader";
 import { appById, appForConnection, connectionFor, type AiApp, type AppId, type Connection } from "./apps";
 import { useConnections } from "./useConnections";
+import { useSettings } from "@/lib/queries/settings";
 
 import { PRODUCT_NAME } from "@/lib/brand";
 export const EXAMPLE_QUESTION = `Use ${PRODUCT_NAME} to look for memories about me.`;
@@ -115,6 +116,68 @@ export function OsPicker() {
   );
 }
 
+/** Where each app keeps the instructions it follows in every conversation. */
+const INSTRUCTIONS_HOME: Record<AppId, React.ReactNode> = {
+  chatgpt: (
+    <>
+      In ChatGPT, open Settings, then Personalization, then Custom instructions, and paste them into the box about how ChatGPT should respond. If they do not
+      fit, create a project and paste them into the project&apos;s instructions instead.
+    </>
+  ),
+  "claude-code": (
+    <>
+      Open the file <Kbd>~/.claude/CLAUDE.md</Kbd> (create it if it is not there), paste the instructions at the end and save. Claude Code reads that file in
+      every project.
+    </>
+  ),
+  codex: (
+    <>
+      Open the file <Kbd>~/.codex/AGENTS.md</Kbd> (create it if it is not there), paste the instructions at the end and save. Codex reads that file in every
+      project.
+    </>
+  ),
+  other: <>Find your app&apos;s setting for custom instructions (some apps call it rules or a system prompt) and paste them there.</>,
+};
+
+/** The saved AI instructions without the SKILL.md frontmatter, which only matters in a skill file. */
+export function instructionsToPaste(skill: string | undefined): string {
+  return (skill ?? "").replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+}
+
+/** A guide step: copy the AI instructions and paste them into the app. The connection sends the
+ * same text, but not every app reads it, and without it an app rarely looks things up or saves. */
+export function InstructionsStep({ n, app }: { n: number; app: AiApp }) {
+  const settings = useSettings();
+  const text = instructionsToPaste(settings.data?.memory_skill);
+  return (
+    <GuideStep n={n} title={app.id === "other" ? "Paste the AI instructions into your app" : `Paste the AI instructions into ${app.name}`}>
+      <p>
+        The AI instructions tell your app when to look things up in {PRODUCT_NAME} and what to save. Without them, most apps only use {PRODUCT_NAME} when you ask
+        by name.
+      </p>
+      {settings.isPending ? (
+        <div className="soft-panel h-24 animate-pulse" aria-busy="true" aria-label="Loading the AI instructions" />
+      ) : !text ? (
+        <p role="alert" className="text-body" style={{ color: "var(--critical)" }}>
+          Could not load the AI instructions. Reload the page, then try again.
+        </p>
+      ) : (
+        <>
+          <details className="soft-panel px-4 py-3">
+            <summary className="cursor-pointer text-body font-semibold min-h-11 flex items-center">Read the AI instructions</summary>
+            <pre aria-label="AI instructions" tabIndex={0} className="pt-2 font-mono text-detail leading-relaxed whitespace-pre-wrap max-h-80 overflow-y-auto">
+              {text}
+            </pre>
+          </details>
+          <CopyButton value={text} label="Copy AI instructions" size="sm" className="btn-primary self-start" />
+        </>
+      )}
+      <p>{INSTRUCTIONS_HOME[app.id]}</p>
+      <Note>If an admin changes the AI instructions later, copy them from this step again.</Note>
+    </GuideStep>
+  );
+}
+
 /** Same origin as the app: the frontend proxies /mcp to the backend. */
 export function useMcpAddress(): string {
   return useSyncExternalStore(noSubscribe, () => `${window.location.origin}/mcp`, () => "");
@@ -137,7 +200,7 @@ export function isPrivateHost(host: string): boolean {
 
 type CheckState = { status: "idle" | "checking" | "not-yet" | "failed" };
 
-/** Step 4's buttons: ask Cupel whether the app has really signed in. Success
+/** The last step's buttons: ask Cupel whether the app has really signed in. Success
  * only comes from the server (an approved sign-in, or a token the app used). */
 export function CheckConnection({ app, onConfirmed }: { app: AiApp; onConfirmed: (c: Connection) => void }) {
   const { recheck } = useConnections();

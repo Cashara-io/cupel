@@ -37,6 +37,17 @@ test.describe("Onboarding: Connect your AI", () => {
     await expect(page.getByRole("heading", { name: "Connect Claude Code", level: 1 })).toBeVisible();
     // Choosing an app finished setup: the guide stays put rather than bouncing back to onboarding.
     await expect.poll(async () => (await (await page.request.get("/api/auth/me")).json()).onboarded).toBe(true);
+
+    // The guide hands over the AI instructions to paste, without the skill file's frontmatter.
+    await expect(page.getByRole("heading", { name: "4. Paste the AI instructions into Claude Code" })).toBeVisible();
+    await expect(page.getByText("~/.claude/CLAUDE.md")).toBeVisible();
+    await page.getByRole("button", { name: "Copy AI instructions" }).click();
+    const pasted = await page.evaluate(() => navigator.clipboard.readText());
+    const saved = ((await (await page.request.get("/api/settings")).json()) as { memory_skill: string }).memory_skill;
+    expect(pasted.length).toBeGreaterThan(200);
+    expect(pasted.startsWith("---")).toBe(false);
+    expect(saved.endsWith(`${pasted}\n`) || saved.endsWith(pasted)).toBe(true);
+    await expect(page.getByRole("heading", { name: "5. Start a new Claude Code session" })).toBeVisible();
   });
 
   test("each client gets its own token and a ready-to-paste setup with this URL", async ({ page }) => {
