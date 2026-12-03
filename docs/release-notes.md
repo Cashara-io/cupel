@@ -1,6 +1,6 @@
 # Release notes
 
-## Next release
+## 2.4.0
 
 ### Eunomia is now Cupel
 
@@ -19,6 +19,50 @@ and no setting needs changing.
 
 The release notes below describe releases that were published as Eunomia and are
 left as written.
+
+### Accounts, organisations and compliance
+
+People can turn on two-step sign-in with an authenticator app and recovery codes,
+and an organisation can require it. "Forgot password?" and emailed invitations work
+once outgoing email is set (`SMTP_HOST` and the other `SMTP_*` settings; off while
+they are empty). On a host with several organisations, owners invite people by
+email and run their own administration.
+
+The security log is now hash-chained, so an admin can check it has not been altered,
+download it and run an access review. A person can export everything held about
+them, and an erasure request is verified after it runs.
+
+### Memory, recall and chat
+
+Facts carry the date they were true, and the fact told last is the current one.
+In recall, `time_range` is a filter and results from every space are ranked
+together. Chat turns are ordered by the database, so two replies can no longer
+interleave in one conversation.
+
+### Connecting AI apps
+
+ChatGPT can now connect as a custom MCP connector: its client metadata document
+is accepted because it lists `none` among its sign-in methods. Each connect guide
+(ChatGPT, Claude Code, Codex, other apps) has a step that copies the AI
+instructions and says where to paste them in that app.
+
+### Running a hosted service
+
+A host can run Cupel as a paid service: plans and limits, a monthly AI allowance
+with usage metering, an organisation's own model key, and an operator API for a
+billing service (`EUNOMIA_OPERATOR_TOKEN`, `EUNOMIA_MAX_ORGS`, `EUNOMIA_BILLING_URL`).
+All of it is off on a self-hosted install, which has no operator routes, no plans
+and no limits.
+
+### Also
+
+Single sign-on asks before linking to an account that already has a password.
+The project is now under the MIT License.
+
+Update from Settings, Updates. Control migrations 0009 to 0016 and tenant
+migrations 0043 to 0046 run at start-up. There are no required new environment
+settings. Back up before updating, and use the pre-update backup if rolling back
+to 2.3.0.
 
 ## 2.3.0
 
