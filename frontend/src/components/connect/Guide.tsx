@@ -140,15 +140,15 @@ const INSTRUCTIONS_HOME: Record<AppId, React.ReactNode> = {
 };
 
 /** The saved AI instructions without the SKILL.md frontmatter, which only matters in a skill file. */
-export function instructionsToPaste(skill: string): string {
-  return skill.replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
+export function instructionsToPaste(skill: string | undefined): string {
+  return (skill ?? "").replace(/^---\n[\s\S]*?\n---\n+/, "").trim();
 }
 
 /** A guide step: copy the AI instructions and paste them into the app. The connection sends the
  * same text, but not every app reads it, and without it an app rarely looks things up or saves. */
 export function InstructionsStep({ n, app }: { n: number; app: AiApp }) {
   const settings = useSettings();
-  const text = settings.data ? instructionsToPaste(settings.data.memory_skill) : "";
+  const text = instructionsToPaste(settings.data?.memory_skill);
   return (
     <GuideStep n={n} title={app.id === "other" ? "Paste the AI instructions into your app" : `Paste the AI instructions into ${app.name}`}>
       <p>
