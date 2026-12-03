@@ -60,10 +60,10 @@ It installs Docker if it's missing, starts Cupel and creates your account.
 Watch the launch film (with sound) in [1080p](docs/media/eunomia-launch-film.mp4)
 (27 MB) or [720p](docs/media/eunomia-launch-film-720p.mp4) (4 MB).
 
-**New in 2.3.0:** the Ontology workspace brings your business model, objects, connections,
-review queue and activity together. Chat can show diagrams from saved ontology evidence.
-Composio connects selected Gmail, Google Drive and other supported app accounts to your memory.
-Projects, shared spaces and the command-line tools are included in the same install.
+**New in 2.4.0:** the product is now called Cupel, and existing installs update in place.
+Two-step sign-in, password reset by email, organisation invitations, a tamper-evident security
+log, and full export and erasure of a person's data are included. ChatGPT connects as a custom
+connector, and each connect guide shows where to paste the AI instructions.
 Every release is described on the [releases page](https://github.com/Cashara-io/cupel/releases).
 
 ---
