@@ -51,7 +51,7 @@ impl Config {
         if provider != Provider::Off && !api_key.is_empty() && !base_url.is_empty() {
             let url = url::Url::parse(&base_url).map_err(|_| "invalid EUNOMIA_DECISION_BASE_URL")?;
             if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
-                || !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some()
+                || !url.username().is_empty() || url.password().is_some() || url::Url::query(&url).is_some() || url.fragment().is_some()
             {
                 return Err("EUNOMIA_DECISION_BASE_URL needs http(s), a host, no credentials, query or fragment");
             }
