@@ -221,6 +221,8 @@ mod tests {
             vault_name: String::new(),
             document: None,
             status: None,
+            entity: None,
+            entity_name: None,
         }
     }
 

@@ -68,7 +68,8 @@ pub const RECORDS_IN_SCOPE: Stmt = Stmt::new(
 /// since it was consolidated, so it is not a current fact; the raw facts are still recalled).
 pub const MEMORIES_FOR_RECALL: Stmt = Stmt::new(
     "cache.memories_for_recall",
-    "SELECT id, text, source, created_at, updated_at, occurred_at, type, status FROM $ids WHERE vault = $vault \
+    "SELECT id, text, source, created_at, updated_at, occurred_at, type, status, subject, subject.name AS subject_name, \
+     subject.vault AS subject_vault FROM $ids WHERE vault = $vault \
      AND !(type = \"observation\" AND status = \"stale\") AND ($history OR status != \"superseded\")",
 );
 /// Relations the graph arm surfaced, as names, when both ends are in the vault being searched.
