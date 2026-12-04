@@ -247,6 +247,12 @@ pub struct RecallItem {
     /// The vault the hit came from (its id), and that vault's name.
     pub vault: String,
     pub vault_name: String,
+    /// For a memory: the entity it is about (its id and name), so a hit can be opened or passed to
+    /// `entities_get` without a second search. Absent when the entity is gone or filed in another vault.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity_name: Option<String>,
     /// For a chunk of an uploaded document: which document, revision, part and character range, and
     /// where to download the original (`documents::chunk_ref`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -831,6 +837,8 @@ struct Hydrated {
     mem_type: String,
     document: Option<serde_json::Value>,
     status: Option<String>,
+    /// A memory's subject, as (id, name).
+    about: Option<(String, String)>,
 }
 
 /// Every candidate key's content, in at most two queries (records, memories) whatever the candidate
@@ -874,6 +882,7 @@ async fn hydrate(
                 occurred_at: rec.occurred_at.map(to_chrono),
                 mem_type: String::new(),
                 status: None,
+                about: None,
             },
         );
     }
@@ -907,6 +916,15 @@ async fn hydrate(
         #[serde(rename = "type", default = "default_memory_type")]
         #[surreal(rename = "type", default = "default_memory_type")]
         mem_type: String,
+        #[serde(default)]
+        #[surreal(default)]
+        subject: Option<RecordId>,
+        #[serde(default)]
+        #[surreal(default)]
+        subject_name: Option<String>,
+        #[serde(default)]
+        #[surreal(default)]
+        subject_vault: Option<RecordId>,
     }
     fn default_memory_type() -> String {
         "world".to_string()
@@ -930,6 +948,11 @@ async fn hydrate(
                 mem_type: row.mem_type,
                 document: None,
                 status: row.status.filter(|s| s == "superseded"),
+                // named only when the entity still exists and is filed in the vault being searched
+                about: match (row.subject, row.subject_name, row.subject_vault) {
+                    (Some(id), Some(name), Some(v)) if &v == vault => Some((id.to_string(), name)),
+                    _ => None,
+                },
             },
         );
     }
@@ -977,6 +1000,7 @@ async fn hydrate_relations(db: &OrgDb, vault: &RecordId, keys: &[&String], out: 
                 mem_type: String::new(),
                 document: None,
                 status: None,
+                about: None,
             },
         );
     }
@@ -1218,6 +1242,8 @@ pub async fn recall(
                 vault_name: rs.names.get(&vault_id.to_string()).cloned().unwrap_or_default(),
                 document: item.document,
                 status: item.status,
+                entity: item.about.as_ref().map(|(id, _)| id.clone()),
+                entity_name: item.about.map(|(_, name)| name),
             },
             item.occurred_at,
         ));
@@ -1480,7 +1506,7 @@ mod tests {
     }
 
     fn item(text: &str) -> RecallItem {
-        RecallItem { id: "m".into(), kind: "memory", text: text.into(), source: None, occurred_at: None, score: 1.0, arms_hit: 1, vault: String::new(), vault_name: String::new(), document: None, status: None }
+        RecallItem { id: "m".into(), kind: "memory", text: text.into(), source: None, occurred_at: None, score: 1.0, arms_hit: 1, vault: String::new(), vault_name: String::new(), document: None, status: None, entity: None, entity_name: None }
     }
 
     #[test]

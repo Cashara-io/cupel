@@ -1,5 +1,20 @@
 # Release notes
 
+## Next release
+
+### Search
+
+- **A search page.** Search (Ctrl+K, or Cmd+K on a Mac) still shows a few matches
+  of each kind; its new last row, "See all results", opens a page with every
+  match. The page has tabs for people and topics, memories, and documents and
+  saved items, and filters for the memory space, the kind of person or topic,
+  and a date range. The search is in the page's address, so a result page can be
+  reloaded, bookmarked or gone back to.
+- **`recall` names the entity a memory is about.** Each memory hit now carries
+  `entity` (its id) and `entity_name`, so an AI app can go from a recalled fact
+  to `entities_get` without a second search. The fields are left out when the
+  entity is gone.
+
 ## 2.4.0
 
 ### Eunomia is now Cupel

@@ -313,6 +313,7 @@ jobs:
           - from: v2.1.1
           - from: v2.2.0
           - from: v2.3.0
+          - from: v2.4.0
     steps:
       - uses: actions/checkout@v4
         with:
