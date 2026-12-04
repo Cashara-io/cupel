@@ -208,7 +208,7 @@ fn no_model_call_outside_the_ai_module() {
     let rules: [(&str, &[&str], &[&str]); 4] = [
         ("a chat completions endpoint", &["chat/completions"], &["src/ai/"]),
         ("an embeddings or model-list endpoint", &["url(\"embeddings\")", "url(\"models\")", "\"/embeddings\"", "\"/models\""], &["src/ai/"]),
-        ("the server's provider key", &["settings.openai_api_key", "OPENAI_API_KEY"], &["src/ai/", "src/config.rs", "src/diagnostics/"]),
+        ("the server's provider key", &["settings.openai_api_key", "OPENAI_API_KEY", "EUNOMIA_DECISION_API_KEY"], &["src/ai/", "src/config.rs", "src/diagnostics/"]),
         // the guarded model client; connectors reuse it for their own, non-model destinations
         ("the guarded model client", &["llm_net::client("], &["src/ai/", "src/llm_net.rs", "src/sources/composio.rs", "src/connectors/clients.rs"]),
     ];

@@ -142,6 +142,9 @@ their local-dev defaults in production:
 | `SURREAL_PASS` | `root` | a real password |
 | `OPENAI_API_KEY` | blank (settable per-user instead) | set it server-wide, or rely on each user setting their own in Settings. It is only ever sent to `OPENAI_BASE_URL`; a user who points Settings at another endpoint uses their own key there |
 | `OPENAI_CHAT_MODEL` | blank (automatic) | the model that extracts entities and relations, synthesizes answers and powers chat. Blank picks `gpt-4o-mini` on api.openai.com, otherwise the first chat model your endpoint lists at `/models` (for example a local Ollama or vLLM model). Each user can override it in Settings |
+| `EUNOMIA_DECISION_PROVIDER` | `off` | Fixed-label labelling: `off`, `openai` (GPT-6 Luna), or `jev` (TypeSafe Jev). Environment only. |
+| `EUNOMIA_DECISION_API_KEY` | blank | Separate provider key. Blank or whitespace disables decisions. Never reuses `OPENAI_API_KEY`. |
+| `EUNOMIA_DECISION_BASE_URL` | provider default | Base including `/v1`: `https://api.openai.com/v1` or `https://api.typesafe.ai/v1`. Appends `/decisions` or `/systemone`. No credentials, query or fragment. |
 | `EUNOMIA_CHAT_MODEL_TIMEOUT_SECS` | `90` | How long one model call in the in-app chat may take, its streamed reply included. Past it the chat stops the turn with an error and the thread stays usable |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | only needed for browsers calling the backend port directly; the bundled frontend goes through its own `/api` proxy |
 | `FRONTEND_URL` | `http://localhost:3000` | same as above (this is what `CORS_ALLOWED_ORIGINS` defaults from in `docker-compose.yml`) |
@@ -350,6 +353,46 @@ A suspended organisation's members get `org.suspended` (403) for every request t
 **How fast.** The server that handles the operator call applies a suspension or a resume at once; any other replica within 3 seconds (the plan state is cached for that long per process). Nothing is deleted; there is no per-organisation switch for sign-in, and a member's sessions and tokens stay valid (they just reach nothing).
 
 The web app shows a suspended workspace as one full-page state instead of a wall of failed requests: what happened, and for the owner a button to `manage_url` when there is one. The page links to **Change your password** and **Export or delete your data**, and shows those two screens in place (`#password`, `#data` on the same address), because Settings belongs to the workspace and is refused. They call only the routes in the table above; the one thing Settings > Your data offers that is not on it, downloading just your personal space as JSON (`GET /api/export`), is left out of the suspended page. `backend/tests/hosted.rs` and `frontend/scripts/workspace-suspended.test.jsx` pin both ends. Settings > People shows seats in use against the limit, with a link to `manage_url`, and the seat-limit refusal in words.
+
+### Optional decision labelling
+
+Set `EUNOMIA_DECISION_PROVIDER=openai` or `jev` and `EUNOMIA_DECISION_API_KEY` in
+`.env`, then recreate the backend (`docker compose up -d backend`). Leave
+`EUNOMIA_DECISION_BASE_URL` blank for the provider's default, or set a base including
+`/v1`. The key is sent only to that destination, with redirects disabled and the
+existing `ALLOW_PRIVATE_LLM_URL` address checks. Settings and organisation provider
+URLs cannot redirect this key. Invalid provider names or active-provider URL syntax
+stop startup with a value-free error. Never put a key in the URL.
+
+The first use is the existing **supersede check with exactly two candidate facts**,
+one new and one already stored. The model picks `superseded` or `retained`; the
+existing order, identity and version checks still control the write. Larger
+comparisons keep their batch chat completion. Off, a blank key, any request or
+parse error, an unknown label, a refusal, a timeout after 3 seconds, or confidence
+below 0.9 uses the existing configured chat model. The threshold is an initial
+conservative guard, not an accuracy guarantee. No summarisation or compression is
+performed by decision models. In-app chat continues to use its configured model.
+
+Decision calls run only when the AI route selected the server's provider. A
+personal or organisation provider keeps its own chat path. They are **inside the
+existing hosted meter**, under purpose `supersede`, source `server`, and model
+`gpt-6-luna` or `jev-latest`. The AI switch and monthly allowance still apply;
+a refused decision reservation falls back to chat, which must reserve its own
+cost and pauses the job if refused. Both APIs' `input_tokens` and `output_tokens` are counted, including low-confidence and
+invalid-label responses before chat fallback. Missing usage, cancelled requests
+and timeouts are estimated under the existing policy. Failed HTTP statuses are
+not counted. A fallback chat call is separately metered.
+
+Use the operator price API below to set the provider's current token prices for
+these two model names. Until priced, they use the existing deliberately high
+fallback price. The reservation uses the existing 4,096-token output budget;
+decision APIs have fixed outputs and are not sent chat's `max_completion_tokens`.
+Provider billing above a reservation has the same overshoot limitation described
+below. No new migration or usage table is needed.
+
+Wire references checked on 4 December 2026:
+[OpenAI Decisions](https://developers.openai.com/api/reference/resources/decisions/methods/create)
+and [TypeSafe System One](https://docs.typesafe.ai/api/system-one).
 
 ### Model spend and the AI switch
 
