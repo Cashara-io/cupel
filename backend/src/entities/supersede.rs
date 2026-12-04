@@ -133,12 +133,27 @@ fn pick(pairs: &[Value], facts: &[(String, String, bool)], ids: &[RecordId]) -> 
         .collect()
 }
 
-async fn call_llm(db: &OrgDb, settings: &Settings, owner: &RecordId, prompt: String) -> AppResult<Vec<Value>> {
+async fn call_llm(db: &OrgDb, settings: &Settings, owner: &RecordId, facts: &[(String, String, bool)]) -> AppResult<Vec<Value>> {
     let grant = crate::ai::grant(db, settings, owner, crate::ai::Purpose::Supersede).await?;
+    // The two-fact case is a single fixed choice. Larger comparisons need multiple pairs, so keep
+    // the original chat path. `pick` and the version-checked write below still validate any result.
+    if facts.len() == 2 && facts[0].2 != facts[1].2 {
+        use crate::ai::decide::Label;
+        let labels = [
+            Label { name: "superseded", description: "The later fact makes the earlier fact no longer true: the same status, role, plan, number, date, location, access or relationship has changed, and both cannot be true at once." },
+            Label { name: "retained", description: "Both facts can still be true. Keep duplicates, added detail, different aspects, history that was true at an earlier time, plans not yet done, still-valid preferences or principles, and facts that are merely old. Choose this when unsure." },
+        ];
+        let evidence = facts.iter().enumerate().map(|(i, (date, text, new))|
+            format!("[{}] Told {date}{}: {text}", i + 1, if *new { " (new)" } else { "" })
+        ).collect::<Vec<_>>().join("\n");
+        if let Some(decision) = grant.decide(&settings.decisions, &evidence, &labels).await {
+            return Ok(if decision.label == "superseded" { vec![json!({"fact": 1, "by": 2})] } else { Vec::new() });
+        }
+    }
     let body = json!({
         "model": grant.chat_model().await,
         "response_format": {"type": "json_object"},
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": build_prompt(facts)}],
     });
     let v: Value = grant.complete(body, Duration::from_secs(30)).await?;
     let content = v.pointer("/choices/0/message/content").and_then(|c| c.as_str()).unwrap_or("{}");
@@ -304,7 +319,7 @@ async fn run(db: &OrgDb, settings: &Settings, owner: &RecordId, subject: &Record
     let ids: Vec<RecordId> = rows.iter().map(|(_, r, _)| r.id.clone()).collect();
     let version = |id: &RecordId| rows.iter().find(|(_, r, _)| &r.id == id).map_or(1, |(_, r, _)| r.version);
     let mut marked = Vec::new();
-    for (fact, by) in pick(&call_llm(db, settings, owner, build_prompt(&facts)).await?, &facts, &ids) {
+    for (fact, by) in pick(&call_llm(db, settings, owner, &facts).await?, &facts, &ids) {
         // only if neither fact changed while the model was deciding: an edit made meanwhile is decided
         // by its own check (the subject's other writers can conflict too: retried)
         let mark = || async {
