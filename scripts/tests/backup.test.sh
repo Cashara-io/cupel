@@ -251,8 +251,9 @@ check "the next night's run still produced a backup" test -n "$(ls "$TMP"/backup
 # 9. status.json for Settings > Backups: written only where the status directory exists, holding times,
 #    names and counts (never the key), and a failed run keeps the last good one
 rm -rf "$TMP/backups"/*; mkdir "$TMP/status"
-bk now manual >/dev/null 2>&1
+bk now before >/dev/null 2>&1
 check "no status directory: nothing is written outside the backups" test -z "$(ls -A "$TMP/status")"
+# another prefix: two backups in the same second would otherwise share a name
 BACKUP_STATUS_DIR="$TMP/status" bk now manual >/dev/null 2>&1
 st="$TMP/status/status.json"
 check "a backup writes status.json as one JSON object" sh -c "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$st' 2>/dev/null || grep -q '^{\"started_at\":.*}\$' '$st'"
