@@ -299,7 +299,20 @@ function AppPicker() {
           Connection help
         </Link>
       </div>
+      <LimitedAccess />
     </section>
+  );
+}
+
+/** For people who want an app to see or do less than everything: the token page has the address and the steps. */
+function LimitedAccess() {
+  return (
+    <p className="text-[14px] leading-relaxed" style={{ color: "var(--ink-dim)" }}>
+      Want an app to use only one memory space, or to read without changing anything?{" "}
+      <Link href="/settings?tab=tokens" className="link inline-flex items-center gap-1 font-medium">
+        Connect with an access token <ArrowRightIcon weight="duotone" size={14} aria-hidden />
+      </Link>
+    </p>
   );
 }
 
@@ -322,6 +335,7 @@ function ConnectAnother({ none = false, fromSources = false }: { none?: boolean;
         {none ? "Connect an AI app" : "Connect another app"} <ArrowRightIcon weight="duotone" size={14} aria-hidden className={open ? "rotate-90" : undefined} />
       </button>
       {open && <AppChoices />}
+      <LimitedAccess />
     </section>
   );
 }

@@ -42,6 +42,15 @@ test("every page and tab renders cleanly", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("Home links to the tokens page, which shows this server's address", async ({ page, baseURL }) => {
+  await registerAndOnboard(page, uniqueEmail("limited"));
+  await page.goto("/");
+  await page.getByRole("link", { name: "Connect with an access token" }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=tokens$/);
+  const guide = page.getByRole("region", { name: "Connect an AI app with a token" });
+  await expect(guide.getByText(`${new URL(baseURL!).origin}/mcp`, { exact: true })).toBeVisible();
+});
+
 test("the sidebar's update badge opens Settings → Updates, from any page including Settings", async ({ page }) => {
   await page.route("**/api/update/status", (route) =>
     route.fulfill({

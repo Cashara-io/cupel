@@ -10,6 +10,8 @@ import type { ApiToken, Scope, Vault } from "@/lib/types";
 import Tooltip from "@/components/bits/Tooltip";
 import { ICON, CopyField, relativeTime, expiryLabel, PanelHead, RevokeButton, TableSkeleton } from "./shared";
 
+import Link from "next/link";
+import { isPrivateHost, useMcpAddress } from "@/components/connect/Guide";
 import { PRODUCT_NAME } from "@/lib/brand";
 const SCOPES: { id: Scope; label: string; hint: string }[] = [
   { id: "memory:read", label: "Read memories", hint: "Look up and read memories, people & topics and memory spaces" },
@@ -66,6 +68,10 @@ export function TokensSection() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const renamingRef = useRef<string | null>(null);
+
+  // The real address of this server, as the browser sees it: what an AI app needs next to the token.
+  const address = useMcpAddress();
+  const privateAddress = address !== "" && isPrivateHost(new URL(address).hostname);
 
   const vaultName = (id: string) => vaultList.find((v) => v.id === id)?.name ?? id;
 
@@ -140,6 +146,45 @@ export function TokensSection() {
       <PanelHead title="API tokens">
         A token lets an AI app or script use {PRODUCT_NAME} as you. It is shown once, when you create it.
       </PanelHead>
+
+      <section className="task-panel p-5 flex flex-col gap-4" aria-labelledby="token-connect-title">
+        <div className="flex flex-col gap-1">
+          <h3 id="token-connect-title" className="text-[16px] font-semibold">
+            Connect an AI app with a token
+          </h3>
+          <p className="text-[14px] leading-relaxed" style={{ color: "var(--ink-dim)" }}>
+            Use this when you want to choose exactly what an app can do and which memory space it can use. Your app needs two things: an address and
+            a token.
+          </p>
+        </div>
+        <ol className="flex flex-col gap-4 text-[14px] leading-relaxed list-none p-0">
+          <li className="flex flex-col gap-1.5">
+            <span className="font-medium">1. Copy your {PRODUCT_NAME} address</span>
+            {address ? <CopyField value={address} /> : <div className="field min-h-10" aria-hidden />}
+            {privateAddress && (
+              <span className="text-[12px]" style={{ color: "var(--ink-dim)" }}>
+                This address only works on this computer or network. An app that runs on the internet, such as a website, can&apos;t reach it.
+              </span>
+            )}
+          </li>
+          <li className="flex flex-col gap-1">
+            <span className="font-medium">2. Create a token below</span>
+            <span style={{ color: "var(--ink-dim)" }}>
+              Give it a name, tick what the app may do, and pick the memory space it may use. If you&apos;re not sure, leave the choices as they are.
+            </span>
+          </li>
+          <li className="flex flex-col gap-1">
+            <span className="font-medium">3. Paste both into your AI app</span>
+            <span style={{ color: "var(--ink-dim)" }}>
+              In your app&apos;s settings, add a connector (some apps call it an MCP server). Paste the address, then paste the token where it asks for
+              an API key or bearer token.{" "}
+              <Link href="/connect/help" className="link">
+                Help with connecting
+              </Link>
+            </span>
+          </li>
+        </ol>
+      </section>
 
       <form
         className="flex flex-col gap-4"
@@ -286,7 +331,27 @@ export function TokensSection() {
               <XIcon {...ICON} />
             </button>
           </div>
-          <CopyField value={minted.token} reveal />
+          <div className="flex flex-col gap-1.5">
+            <span className="label">Token</span>
+            <CopyField value={minted.token} reveal />
+          </div>
+          {address && (
+            <div className="flex flex-col gap-1.5">
+              <span className="label">Address</span>
+              <CopyField value={address} />
+            </div>
+          )}
+          <p className="text-[14px]" style={{ color: "var(--ink-dim)" }}>
+            Paste the address and the token into your AI app&apos;s connector settings. The token goes where the app asks for an API key or bearer
+            token.
+          </p>
+          <details className="text-[13px]" style={{ color: "var(--ink-dim)" }}>
+            <summary className="cursor-pointer">If your app asks for a header</summary>
+            <p className="mt-1.5">
+              Header name <code className="font-mono">Authorization</code>, value <code className="font-mono">Bearer</code> followed by a space and
+              your token.
+            </p>
+          </details>
         </div>
       )}
 
