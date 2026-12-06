@@ -14,12 +14,16 @@ import { documentHref, type ToolHit } from "@/lib/types";
 import { queryWords } from "@/lib/queries/tools";
 import { useVaults } from "@/lib/queries/vaults";
 import {
+  CHATS_FIRST,
+  CHATS_MAX,
   MEMORIES_FIRST,
   MEMORIES_MAX,
+  useChatSearch,
   useEntityKinds,
   useItemSearch,
   useMemorySearch,
   useTopicSearch,
+  type ChatHit,
   type MemoryResult,
   type SearchFilters,
   type TopicHit,
@@ -35,6 +39,7 @@ const TABS = [
   { id: "topics", label: "People & topics" },
   { id: "memories", label: "Memories" },
   { id: "items", label: "Documents and saved items" },
+  { id: "chats", label: "Chats" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 const isTab = (v: string | null): v is TabId => TABS.some((t) => t.id === v);
@@ -152,11 +157,16 @@ function Search() {
   const showTopics = tab === "topics" || (tab === "all" && !dated);
   const showMemories = tab === "all" || tab === "memories";
   const showItems = tab === "all" || tab === "items";
+  // Chats sit in no memory space, so "All" leaves them out while a space is picked. A date does not apply
+  // to them either: they keep showing, newest first.
+  const showChats = tab === "chats" || (tab === "all" && space === "");
 
   const [memoryLimit, setMemoryLimit] = useState(MEMORIES_FIRST);
   const topics = useTopicSearch(q, filters, searching && showTopics);
   const memories = useMemorySearch(q, filters, memoryLimit, searching && showMemories);
   const items = useItemSearch(q, filters, searching && showItems);
+  const [chatLimit, setChatLimit] = useState(CHATS_FIRST);
+  const chats = useChatSearch(q, chatLimit, searching && showChats);
 
   const vaults = useVaults().data ?? [];
   const spaceName = (id?: string) => {
@@ -172,16 +182,20 @@ function Search() {
   const seen = new Set<string>();
   const itemRows = (items.data?.pages.flatMap((p) => p.results) ?? []).filter((h) => !seen.has(h.id) && seen.add(h.id));
 
+  const chatRows = chats.data?.results ?? [];
+  const chatTotal = chats.data?.total ?? chatRows.length;
+
   const preview = tab === "all";
-  const shown = [showTopics && topics, showMemories && memories, showItems && items].filter((x) => x !== false);
+  const shown = [showTopics && topics, showMemories && memories, showItems && items, showChats && chats].filter((x) => x !== false);
   const loading = shown.some((x) => x.isPending);
   const failed = shown.find((x) => x.isError);
-  const nothing = !loading && !failed && (!showTopics || topicRows.length === 0) && (!showMemories || memoryRows.length === 0) && (!showItems || itemRows.length === 0);
-  const filtered = space !== "" || kind !== "" || dated;
+  const nothing = !loading && !failed && (!showTopics || topicRows.length === 0) && (!showMemories || memoryRows.length === 0) && (!showItems || itemRows.length === 0) && (!showChats || chatRows.length === 0);
+  // only the filters this tab shows can be hiding a result
+  const filtered = tab === "chats" ? false : space !== "" || (tab === "topics" ? kind !== "" : dated);
 
   return (
     <div className="flex flex-col gap-5 w-full max-w-[880px]">
-      <PageHeader title="Search" intro="Find people, topics, memories, documents and saved items across your memory spaces.">
+      <PageHeader title="Search" intro="Find people, topics, memories, documents, saved items and your chats.">
         <div className="field flex items-center gap-2 h-11 px-3 mt-3 w-full">
           <MagnifyingGlassIcon weight="duotone" size={18} color="var(--ink-dim)" aria-hidden />
           <input
@@ -211,6 +225,11 @@ function Search() {
         </div>
       </PageHeader>
 
+      {tab === "chats" ? (
+        <p className="text-[13px]" style={{ color: "var(--ink-dim)" }}>
+          Your own chats, by title and by what was said. Only you can see them.
+        </p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2">
         <Select
           aria-label="Memory space"
@@ -249,9 +268,10 @@ function Search() {
           </button>
         )}
       </div>
+      )}
 
       {!searching ? (
-        <EmptyState title="Type 2 or more letters.">Search reads names, the text of every memory, uploaded documents and items saved from your connected sources.</EmptyState>
+        <EmptyState title="Type 2 or more letters.">Search reads names, the text of every memory, uploaded documents, items saved from your connected sources and your chats.</EmptyState>
       ) : failed ? (
         <ErrorLine
           error={failure(failed.error, "The search could not run.")}
@@ -320,9 +340,24 @@ function Search() {
               ))}
             </Group>
           )}
-          {tab === "all" && dated && (
+          {showChats && chatRows.length > 0 && (
+            <Group
+              title="Chats"
+              count={chatTotal}
+              more={preview && chatRows.length > PREVIEW ? () => set({ in: "chats" }) : undefined}
+              next={!preview && chatTotal > chatRows.length && chatLimit < CHATS_MAX ? () => setChatLimit(CHATS_MAX) : undefined}
+              busy={chats.isFetching}
+            >
+              {(preview ? chatRows.slice(0, PREVIEW) : chatRows).map((c) => (
+                <ChatRow key={c.id} hit={c} words={words} />
+              ))}
+            </Group>
+          )}
+          {tab === "all" && (dated || space !== "") && (
             <p className="text-[13px]" style={{ color: "var(--ink-dim)" }}>
-              People and topics have no date, so they are left out while a date is set.
+              {[dated && "People and topics have no date, so they are left out while a date is set.", space !== "" && "Chats are in no memory space, so they are left out while one is picked."]
+                .filter(Boolean)
+                .join(" ")}
             </p>
           )}
         </div>
@@ -443,6 +478,28 @@ function ItemRow({ hit, words }: { hit: ToolHit; words: string[] }) {
           {body}
         </Link>
       )}
+    </li>
+  );
+}
+
+function ChatRow({ hit, words }: { hit: ChatHit; words: string[] }) {
+  const date = shortDate(hit.matched_at ?? hit.updated_at);
+  return (
+    <li className={ROW_LI}>
+      <Link href={`/chat?thread=${encodeURIComponent(hit.id)}`} className={ROW}>
+        <span className="text-[14px] font-medium truncate" style={{ color: "var(--ink)" }}>
+          <Highlight text={hit.title} words={words} />
+        </span>
+        {hit.snippet && (
+          <span className="text-[13px] line-clamp-2" style={{ color: "var(--ink-dim)" }}>
+            <Highlight text={hit.snippet} words={words} />
+          </span>
+        )}
+        <span className={META} style={{ color: "var(--ink-dim)" }}>
+          {hit.snippet && <span>{hit.role === "assistant" ? "In a reply" : "You wrote"}</span>}
+          {date && <span>{date}</span>}
+        </span>
+      </Link>
     </li>
   );
 }

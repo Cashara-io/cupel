@@ -88,4 +88,35 @@ test.describe("Search page", () => {
     await page.goto("/search?q=compiler&when=custom&from=2020-01-01&to=2020-12-31");
     await expect(page.getByText("Nothing matches “compiler”.")).toBeVisible();
   });
+  test("chats are found by their title, and a result opens that conversation", async ({ page }) => {
+    await registerAndOnboard(page, uniqueEmail("search-chats"));
+    await seed(page);
+    // the older thread is the one searched for, so opening it is not just "the newest chat"
+    for (const title of ["Harbour budget review", "Lovelace reading list"]) {
+      expect((await page.request.post("/api/chat/threads", { data: { title } })).ok()).toBeTruthy();
+    }
+
+    await page.goto("/search?q=Harbour");
+    const chats = page.getByRole("region", { name: "Chats" });
+    await expect(chats.getByRole("link", { name: /Harbour budget review/ })).toBeVisible();
+    await expect(chats.getByRole("link", { name: /Lovelace reading list/ })).toHaveCount(0);
+
+    // Chats are in no memory space: picking one leaves them out of "All"; their own tab still lists them.
+    await page.getByRole("combobox", { name: "Memory space" }).click();
+    await page.getByRole("option", { name: "Team" }).click();
+    await expect(page.getByText("Nothing matches “Harbour”.")).toBeVisible();
+    await page.getByRole("tab", { name: "Chats" }).click();
+    await expect(page).toHaveURL(/in=chats/);
+    await expect(page.getByRole("combobox", { name: "Memory space" })).toHaveCount(0);
+    const hit = page.getByRole("region", { name: "Chats" }).getByRole("link", { name: /Harbour budget review/ });
+    await hit.click();
+
+    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page.getByRole("navigation", { name: "Chat threads" }).getByRole("button", { name: /Harbour budget review/ })).toHaveAttribute("aria-current", "true");
+
+    // and from Chat, the magnifier goes back to searching chats
+    await page.getByRole("link", { name: "Search conversations" }).click();
+    await expect(page).toHaveURL(/\/search\?in=chats$/);
+    await expect(page.getByText("Type 2 or more letters.")).toBeVisible();
+  });
 });

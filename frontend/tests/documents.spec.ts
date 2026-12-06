@@ -153,4 +153,28 @@ test.describe("Documents", () => {
     const after = await tool(request, token, "recall", { query: "lighthouse restoration budget" });
     expect(JSON.stringify(after)).not.toContain(chunkId);
   });
+  test("the name filter narrows the list, and no match offers a search inside documents", async ({ page }) => {
+    await registerAndOnboard(page, uniqueEmail("docsfilter"));
+    await page.goto("/documents");
+    // one document: nothing to narrow yet
+    await page.getByTestId("document-file-input").setInputFiles({ name: "heron-census.md", mimeType: "text/markdown", buffer: Buffer.from("# Herons\n\nForty-two nests.\n") });
+    await expect(page.getByTestId("document-row")).toHaveCount(1);
+    await expect(page.getByRole("searchbox", { name: "Filter documents by name" })).toHaveCount(0);
+    await page.getByTestId("document-file-input").setInputFiles({ name: "budget-2026.md", mimeType: "text/markdown", buffer: Buffer.from("# Budget\n\nTwelve lines.\n") });
+    await expect(page.getByTestId("document-row")).toHaveCount(2);
+
+    const filter = page.getByRole("searchbox", { name: "Filter documents by name" });
+    await filter.fill("HERON");
+    await expect(page.getByTestId("document-row")).toHaveCount(1);
+    await expect(page.getByTestId("document-row")).toContainText("heron-census.md");
+    await expect(page.getByText("1 of 2 documents")).toBeVisible();
+
+    await filter.fill("zeppelin");
+    await expect(page.getByTestId("document-row")).toHaveCount(0);
+    await expect(page.getByText("No document name matches “zeppelin”.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Search inside documents" })).toHaveAttribute("href", "/search?q=zeppelin&in=items");
+
+    await page.getByRole("button", { name: "Clear: Filter documents by name" }).click();
+    await expect(page.getByTestId("document-row")).toHaveCount(2);
+  });
 });

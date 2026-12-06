@@ -9,7 +9,7 @@ import { aiRefusal } from "@/lib/aiRefusal";
 import Select from "@/components/Select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowCounterClockwiseIcon, ArrowElbowDownLeftIcon, ArrowUpIcon, ChatsCircleIcon, PlusIcon, SquareIcon, TrashIcon, WarningCircleIcon } from "@phosphor-icons/react/ssr";
+import { ArrowCounterClockwiseIcon, ArrowElbowDownLeftIcon, ArrowUpIcon, ChatsCircleIcon, MagnifyingGlassIcon, PlusIcon, SquareIcon, TrashIcon, WarningCircleIcon } from "@phosphor-icons/react/ssr";
 import PageHeader from "@/components/ui/PageHeader";
 import EmptyNote from "@/components/ui/EmptyState";
 import ChatText from "@/components/chat/ChatText";
@@ -305,7 +305,12 @@ function ThreadList({
   return (
     <nav aria-label="Chat threads" className="ledger hidden md:flex flex-col w-60 shrink-0 h-full min-h-0">
       <div className="flex items-center justify-between min-h-14 pl-3.5 pr-2 shrink-0" style={{ borderBottom: "var(--hair) solid var(--border)" }}>
-        <h2 className="section-title min-w-0 truncate">Conversations</h2>
+        <h2 className="section-title min-w-0 truncate flex-1">Conversations</h2>
+        <Tooltip label="Search conversations">
+          <Link href="/search?in=chats" aria-label="Search conversations" className="btn btn-ghost btn-icon btn-sm shrink-0">
+            <MagnifyingGlassIcon weight="duotone" size={16} />
+          </Link>
+        </Tooltip>
         <Tooltip label="New chat">
           <button onClick={onCreate} aria-label="New chat" className="btn btn-ghost btn-icon btn-sm shrink-0">
             <PlusIcon weight="duotone" size={16} />
@@ -441,17 +446,22 @@ export default function ChatPage() {
 
   // `?ask=` (an entity's "Ask what this affects"): a new draft with the question ready to send. Read once,
   // so a second run of the effect (React's dev double run) after the URL was cleaned still sees it.
+  // `?thread=` (a chat opened from Search) picks the conversation to open, read once the same way.
   const askRef = useRef<string | null | undefined>(undefined);
+  const threadRef = useRef<string | null>(null);
   useEffect(() => {
     if (askRef.current === undefined) {
       const url = new URL(window.location.href);
       askRef.current = url.searchParams.get("ask");
-      if (askRef.current) {
+      threadRef.current = url.searchParams.get("thread");
+      if (askRef.current || threadRef.current) {
         url.searchParams.delete("ask");
+        url.searchParams.delete("thread");
         window.history.replaceState(null, "", url.pathname + url.search);
       }
     }
     const ask = askRef.current;
+    const wanted = threadRef.current;
     queryClient
       .fetchQuery({ ...threadsQuery(), staleTime: 0 })
       .then((list: ChatThread[]) => {
@@ -464,8 +474,10 @@ export default function ChatPage() {
           setMessages([]);
           return;
         }
-        setActiveId(list[0].id);
-        loadHistory(list[0].id);
+        // a thread that was deleted since falls back to the newest
+        const first = list.find((t) => t.id === wanted) ?? list[0];
+        setActiveId(first.id);
+        loadHistory(first.id);
       })
       .catch((e) => {
         setMessages([]);

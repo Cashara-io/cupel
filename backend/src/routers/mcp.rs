@@ -652,6 +652,7 @@ mod tests {
             cors_allowed_origins: "http://localhost:3000".into(),
             log_level: "INFO".into(),
             update_status_dir: String::new(),
+            backup_status_dir: String::new(),
             bind_addr: String::new(),
             public_url: "http://localhost:8001".into(),
             documents_backend: String::new(),

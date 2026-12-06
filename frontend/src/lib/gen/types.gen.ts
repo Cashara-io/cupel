@@ -631,6 +631,47 @@ export type AutomapOut = {
 };
 
 /**
+ * `GET /settings/backups`: what the backup service last reported. Everything but `reporting` is
+ * absent until it has written its status file.
+ */
+export type BackupStatus = {
+    keep_daily?: number | null;
+    keep_weekly?: number | null;
+    /**
+     * How many backups the volume holds now.
+     */
+    kept?: number | null;
+    /**
+     * Where the encryption key is held: `env` (BACKUP_ENCRYPTION_KEY in .env) or `volume` (generated
+     * into the backup volume, beside the backups).
+     */
+    key?: string | null;
+    /**
+     * When a backup last failed. Later than `last_ok_at` means the newest attempt failed.
+     */
+    last_failed_at?: string | null;
+    /**
+     * When the last backup that worked finished, its name in the backup volume and its size.
+     */
+    last_ok_at?: string | null;
+    last_ok_kb?: number | null;
+    last_ok_name?: string | null;
+    /**
+     * `false`: no status file to read (the backup service is not running, or this server's compose
+     * file predates the status volume). The other fields are then absent.
+     */
+    reporting?: boolean;
+    /**
+     * When the backup service last started.
+     */
+    started_at?: string | null;
+    /**
+     * The time zone the nightly 03:00 run uses.
+     */
+    tz?: string | null;
+};
+
+/**
  * A row or cell that was not imported.
  */
 export type BadCell = {
@@ -4160,11 +4201,33 @@ export type ThreadCreate = {
     title?: string | null;
 };
 
+/**
+ * One thread a chat search matched. `snippet` is the text around the match in the newest message that
+ * has it (`role` says who wrote that message, `matched_at` when); all three are absent when only the
+ * title matched.
+ */
+export type ThreadHit = {
+    id: string;
+    matched_at?: string | null;
+    role?: string | null;
+    snippet?: string | null;
+    title: string;
+    updated_at: string;
+};
+
 export type ThreadOut = {
     created_at: string;
     id: string;
     title: string;
     updated_at: string;
+};
+
+export type ThreadSearch = {
+    results: Array<ThreadHit>;
+    /**
+     * Every thread that matched, of which `results` holds the first `limit`.
+     */
+    total: number;
 };
 
 export type TokenCreate = {
@@ -5974,6 +6037,37 @@ export type RenameTokenResponses = {
 };
 
 export type RenameTokenResponse = RenameTokenResponses[keyof RenameTokenResponses];
+
+export type SearchThreadsData = {
+    body?: never;
+    path: {
+        /**
+         * What to look for, in thread titles and in what was said. Under two characters matches nothing.
+         */
+        q: string;
+        /**
+         * The most threads to return (default 20, at most 100).
+         */
+        limit: number | null;
+    };
+    query?: never;
+    url: '/api/chat/search';
+};
+
+export type SearchThreadsErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SearchThreadsError = SearchThreadsErrors[keyof SearchThreadsErrors];
+
+export type SearchThreadsResponses = {
+    200: ThreadSearch;
+};
+
+export type SearchThreadsResponse = SearchThreadsResponses[keyof SearchThreadsResponses];
 
 export type ListThreadsData = {
     body?: never;
@@ -9122,6 +9216,28 @@ export type UpdateSettingsResponses = {
 };
 
 export type UpdateSettingsResponse = UpdateSettingsResponses[keyof UpdateSettingsResponses];
+
+export type GetBackupStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/settings/backups';
+};
+
+export type GetBackupStatusErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetBackupStatusError = GetBackupStatusErrors[keyof GetBackupStatusErrors];
+
+export type GetBackupStatusResponses = {
+    200: BackupStatus;
+};
+
+export type GetBackupStatusResponse = GetBackupStatusResponses[keyof GetBackupStatusResponses];
 
 export type CompleteOnboardingData = {
     body?: never;

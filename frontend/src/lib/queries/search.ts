@@ -1,5 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { searchThreads, type ThreadHit } from "@/lib/gen";
 import type { EntitySummary, ToolHit } from "@/lib/types";
+import { call } from "./client";
 import { invoke } from "./tools";
 
 /** What the search page narrows by. `space` is a memory space's id, `kind` an entity kind, and the
@@ -11,6 +13,7 @@ export const searchKeys = {
   topics: (query: string, f: SearchFilters) => [...searchKeys.all, "topics", query, f.space, f.kind] as const,
   memories: (query: string, f: SearchFilters, limit: number) => [...searchKeys.all, "memories", query, f.space, f.since, f.until, limit] as const,
   items: (query: string, f: SearchFilters) => [...searchKeys.all, "items", query, f.space, f.since, f.until] as const,
+  chats: (query: string, limit: number) => [...searchKeys.all, "chats", query, limit] as const,
   kinds: () => [...searchKeys.all, "kinds"] as const,
 };
 
@@ -92,6 +95,21 @@ export const useItemSearch = (query: string, f: SearchFilters, enabled: boolean)
       ),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => (last.has_more ? pages.length * SEARCH_PAGE : undefined),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+
+/** Chats asked for at first, and the most the server returns in one call. */
+export const CHATS_FIRST = 20;
+export const CHATS_MAX = 100;
+export type ChatHit = ThreadHit;
+
+/** Your own chats whose title or messages hold the query. They sit in no memory space, so the space
+ * and date filters do not apply; "more" asks again with a higher `limit`. */
+export const useChatSearch = (query: string, limit: number, enabled: boolean) =>
+  useQuery({
+    queryKey: searchKeys.chats(query, limit),
+    queryFn: () => call(searchThreads({ query: { q: query, limit } })),
     enabled,
     placeholderData: keepPreviousData,
   });

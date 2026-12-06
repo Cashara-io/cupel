@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { ArrowLeftIcon, ArrowsMergeIcon, CaretDownIcon, CaretRightIcon, CheckIcon, PlusIcon, StackIcon } from "@phosphor-icons/react/ssr";
 import PageHeader from "@/components/ui/PageHeader";
 import EmptyState from "@/components/ui/EmptyState";
+import FilterField, { matchesFilter } from "@/components/ui/FilterField";
 import StatusLabel from "@/components/ui/StatusLabel";
 import type { Vault } from "@/lib/types";
 import { useMe } from "@/lib/queries/auth";
@@ -497,6 +498,8 @@ function SkeletonRows() {
 
 // Wide screens show the list and the open space side by side; narrow ones show one at a time, with a way back.
 const WIDE = "(min-width: 1024px)";
+/** Shared spaces in the list before the "filter by name" box is worth its row. */
+const FILTER_FROM = 6;
 function useWide() {
   return useSyncExternalStore(
     (cb) => {
@@ -533,6 +536,9 @@ export default function VaultsPage() {
 
   const personal = vaults?.filter((v) => v.kind === "personal") ?? [];
   const org = vaults?.filter((v) => v.kind !== "personal") ?? [];
+  // With many shared spaces, a box to narrow the list by name. The selected space stays open either way.
+  const [nameFilter, setNameFilter] = useState("");
+  const shownOrg = org.filter((v) => matchesFilter(v.name, nameFilter));
   // Open on the first shared space: that is where the people are.
   const selected = vaults?.find((v) => v.id === selectedId) ?? org[0] ?? personal.find((v) => v.is_default) ?? personal[0] ?? null;
 
@@ -602,7 +608,12 @@ export default function VaultsPage() {
               ) : org.length === 0 ? (
                 !creating && <EmptyState>No shared spaces yet.</EmptyState>
               ) : (
-                list(org)
+                <>
+                  {(org.length >= FILTER_FROM || nameFilter !== "") && (
+                    <FilterField label="Filter spaces by name" placeholder="Filter by name" value={nameFilter} onChange={setNameFilter} />
+                  )}
+                  {shownOrg.length === 0 ? <EmptyState>No space name matches “{nameFilter.trim()}”.</EmptyState> : list(shownOrg)}
+                </>
               )}
             </section>
 

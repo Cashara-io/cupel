@@ -13,7 +13,9 @@ expression: stable
       "score": "<unstable>",
       "arms_hit": 1,
       "vault": "vault:<id2>",
-      "vault_name": "Personal"
+      "vault_name": "Personal",
+      "entity": "person:<id1>",
+      "entity_name": "Alice"
     },
     {
       "id": "memory:<id3>",
@@ -24,7 +26,9 @@ expression: stable
       "score": "<unstable>",
       "arms_hit": 1,
       "vault": "vault:<id2>",
-      "vault_name": "Personal"
+      "vault_name": "Personal",
+      "entity": "person:<id1>",
+      "entity_name": "Alice"
     }
   ]
 }

@@ -62,3 +62,37 @@ test("the sidebar's update badge opens Settings → Updates, from any page inclu
   await expect(page.getByRole("tab", { name: "Updates" })).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(/tab=updates/);
 });
+
+test("Settings → Backups says what the backup service reported, and never claims a backup it cannot see", async ({ page }) => {
+  await registerAndOnboard(page, uniqueEmail("backups"));
+  await showAdminSettings(page);
+  let status: object = { reporting: false };
+  await page.route("**/api/settings/backups", (route) => route.fulfill({ json: status }));
+
+  // no status file (the e2e stack runs no backup service): the page says it cannot tell
+  await page.goto("/settings?tab=backups");
+  await expect(page.getByText("Can't check from here")).toBeVisible();
+  await expect(page.getByText("docker compose logs backup", { exact: true })).toBeVisible();
+
+  // a backup from an hour ago, key in .env
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  status = { reporting: true, started_at: hourAgo, last_ok_at: hourAgo, last_ok_name: "daily-x", last_ok_kb: 2048, last_failed_at: null, kept: 15, key: "env", tz: "Australia/Melbourne", keep_daily: 14, keep_weekly: 8 };
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: /^Last backup 1h ago$/ })).toBeVisible();
+  await expect(page.getByText("2.0 MB")).toBeVisible();
+  await expect(page.getByText("the last 14 nights and 8 weeks")).toBeVisible();
+  await expect(page.getByText("Set in the server's .env file")).toBeVisible();
+  await expect(page.getByText("Copy the backup key somewhere safe")).toHaveCount(0);
+
+  // the newest attempt failed, and the key sits beside the backups: both are called out
+  status = { ...status, last_failed_at: new Date().toISOString(), key: "volume" };
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: /^Last backup failed/ })).toBeVisible();
+  await expect(page.getByText("docker compose logs --tail 50 backup", { exact: true })).toBeVisible();
+  await expect(page.getByText("Copy the backup key somewhere safe")).toBeVisible();
+
+  // started, nothing written yet
+  status = { reporting: true, started_at: hourAgo, last_ok_at: null, last_failed_at: null, kept: 0, key: "env", tz: "UTC", keep_daily: 14, keep_weekly: 8 };
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: /^No backup yet$/ })).toBeVisible();
+});

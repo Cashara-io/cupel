@@ -105,6 +105,7 @@ async fn settings_audit_update_and_tool_responses_match_their_schemas() {
     c.call("updateSettings", "/api/settings", Some(json!({"embedding_model": "text-embedding-ada-002", "theme": {"mode": "dark"}}))).await;
     c.call("listAudit", "/api/audit?limit=5", None).await;
     c.call("getUpdateStatus", "/api/update/status", None).await;
+    c.call("getBackupStatus", "/api/settings/backups", None).await;
     c.call("requestUpdate", "/api/update/request", Some(json!({}))).await;
     c.call("checkForUpdate", "/api/update/check", Some(json!({}))).await;
     c.call("listTools", "/api/tools", None).await;
