@@ -26,6 +26,7 @@
 //! day, purpose and model; a call on anyone's own key adds calls and tokens and no cost. Tokens are what the
 //! provider reported; where it reported none they are counted here, conservatively ([`estimate_tokens`]).
 
+pub mod decide;
 pub mod hub;
 pub mod orgcfg;
 pub mod prices;

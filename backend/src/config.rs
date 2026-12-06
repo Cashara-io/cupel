@@ -33,6 +33,8 @@ pub struct Settings {
     pub openai_base_url: String,
     /// OPENAI_CHAT_MODEL: default chat model ("" = auto, see embeddings::provider::chat_model)
     pub openai_chat_model: String,
+    /// Optional server-funded decision labelling, configured only through the environment.
+    pub decisions: crate::ai::decide::Config,
     pub encryption_key: String,
     pub embeddings_backend: String,
     pub cors_allowed_origins: String,
@@ -111,6 +113,10 @@ impl Settings {
             openai_api_key: env::var("OPENAI_API_KEY").ok(),
             openai_base_url: env_or("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             openai_chat_model: env_or("OPENAI_CHAT_MODEL", ""),
+            decisions: crate::ai::decide::Config::from_vars(|k| env::var(k).ok()).unwrap_or_else(|e| {
+                eprintln!("invalid decision configuration: {e}");
+                std::process::exit(2);
+            }),
             encryption_key: env_or("ENCRYPTION_KEY", ""),
             embeddings_backend: env_or("EMBEDDINGS_BACKEND", "openai"),
             cors_allowed_origins: env_or("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
