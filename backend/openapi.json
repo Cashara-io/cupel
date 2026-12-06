@@ -2975,7 +2975,7 @@
         "parameters": [
           {
             "name": "q",
-            "in": "path",
+            "in": "query",
             "description": "What to look for, in thread titles and in what was said. Under two characters matches nothing.",
             "required": true,
             "schema": {
@@ -2984,14 +2984,11 @@
           },
           {
             "name": "limit",
-            "in": "path",
+            "in": "query",
             "description": "The most threads to return (default 20, at most 100).",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
               "minimum": 0
             }
           }

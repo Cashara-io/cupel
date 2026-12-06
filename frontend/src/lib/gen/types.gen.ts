@@ -6040,7 +6040,8 @@ export type RenameTokenResponse = RenameTokenResponses[keyof RenameTokenResponse
 
 export type SearchThreadsData = {
     body?: never;
-    path: {
+    path?: never;
+    query: {
         /**
          * What to look for, in thread titles and in what was said. Under two characters matches nothing.
          */
@@ -6048,9 +6049,8 @@ export type SearchThreadsData = {
         /**
          * The most threads to return (default 20, at most 100).
          */
-        limit: number | null;
+        limit?: number;
     };
-    query?: never;
     url: '/api/chat/search';
 };
 
