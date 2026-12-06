@@ -548,6 +548,8 @@ if memtext | grep -qF "$FAKE_GH"; then PLAIN_SECRET=1; log "   $FROM stored the 
 # ---- 5. snapshot -------------------------------------------------------------------------------
 log "5. snapshot"
 counts > "$W/counts-before.txt"; ledgers > "$W/ledgers-before.txt"; EVENTS_BEFORE="$(backfill_events)"
+# the audit events with no ledger: all of them on a <from-tag> older than the chain, none on one that has it
+LEGACY_BEFORE="$(legacy_events)"
 reads "$W/reads-before.txt" || { cat "$W/reads-before.txt"; die "reads before the update failed"; }
 check "the seed reached the org tables" grep -qE '^org_.*\.memory [1-9]' "$W/counts-before.txt"
 check "recall finds the seeded facts before the update" bash -c "grep '^recall-a ' '$W/reads-before.txt' | grep -q memory"
@@ -616,7 +618,8 @@ else
   BACKFILL_EVENTS="$EVENTS_BEFORE"
 fi
 # the fact-date backfill (tenant 0046) is queued on the same slow tick; its marker is a new table's row
-if [ "$(dated_events)" = 0 ]; then wait_dated 900; check "the fact-date backfill finished in every org (bounded wait)" test $? -eq 0; fi
+# a <from-tag> that already has 0046 marked its orgs done when it created them (no event), so nothing runs
+if ! grep -q '\.fact_dates_backfill ' "$W/counts-before.txt" && [ "$(dated_events)" = 0 ]; then wait_dated 900; check "the fact-date backfill finished in every org (bounded wait)" test $? -eq 0; fi
 wait_jobs 120
 wait_embeddings 600; check "no embedding backlog after the update" test $? -eq 0
 counts > "$W/counts-after.txt"; ledgers > "$W/ledgers-after.txt"
@@ -635,7 +638,6 @@ diff "$W/new-expected.txt" "$W/new-after.txt" | head -20
 # The audit chain (control 0010). The rows the old release wrote have no ledger: the update chains none of
 # them and deletes none (more may have been written by the old release after the snapshot, the update
 # request itself). What is sealed after the update is one consistent chain per ledger.
-LEGACY_BEFORE="$(awk '$1 == "control.audit_event" { print $2 }' "$W/counts-before.txt")"
 check "the audit chain: everything written since the update is sealed" wait_sealed 120
 LEGACY_AFTER="$(legacy_events)"
 check "the audit chain: the $LEGACY_BEFORE events from before the update stay unchained and kept ($LEGACY_AFTER now)" test "${LEGACY_AFTER:-0}" -ge "${LEGACY_BEFORE:-0}"
@@ -992,8 +994,12 @@ docker volume rm "$VOL" >/dev/null || die "could not remove $VOL"
 dc up -d surrealdb backup > "$W/up-rollback-db.txt" 2>&1 || { cat "$W/up-rollback-db.txt"; die "old surrealdb and backup did not start"; }
 # A fresh server has no namespace yet, and 3.x refuses a database statement in a missing one.
 for _ in $(seq 30); do echo 'DEFINE NAMESPACE IF NOT EXISTS eunomia;' | sql_root 2>/dev/null | grep -q '"OK"' && break; sleep 2; done
-(cd "$I" && bash backend/scripts/restore.sh "$BACKUP" --wipe) > "$W/restore.txt" 2>&1; rc=$?
-check "restore.sh $BACKUP --wipe on $FROM exits 0" test "$rc" -eq 0
+# A <from-tag> with erasure records (2.4.0) stops when the server has no control database to read them
+# from, as this fresh volume has not; nobody was erased here, so the restore is told to go on without.
+RESTORE_ARGS="--wipe"; grep -q -- '--without-erasures' "$I/backend/scripts/restore.sh" && RESTORE_ARGS="--wipe --without-erasures"
+# shellcheck disable=SC2086  # two flags, split on purpose
+(cd "$I" && bash backend/scripts/restore.sh "$BACKUP" $RESTORE_ARGS) > "$W/restore.txt" 2>&1; rc=$?
+check "restore.sh $BACKUP $RESTORE_ARGS on $FROM exits 0" test "$rc" -eq 0
 [ "$rc" -eq 0 ] || tail -20 "$W/restore.txt"
 dc up -d > "$W/up-rollback.txt" 2>&1; dc stop updater >/dev/null 2>&1
 wait_healthy 300; check "$FROM healthy on the restored data" test $? -eq 0

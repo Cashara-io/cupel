@@ -1041,3 +1041,49 @@ fn assert_complete_tool_replay(messages: &[Value]) {
     }
     assert!(pending.is_empty());
 }
+
+#[tokio::test]
+async fn chat_search_finds_titles_and_what_was_said_and_never_another_users_threads() {
+    let app = common::TestApp::new().await;
+    let db = app.db().await;
+    let (_, titled) = app.http_session("POST", "/api/chat/threads", Some(json!({"title": "Harbour bridge budget"}))).await;
+    let (_, spoken) = app.http_session("POST", "/api/chat/threads", Some(json!({"title": "Monday notes"}))).await;
+    let (_, quiet) = app.http_session("POST", "/api/chat/threads", Some(json!({"title": "Unrelated"}))).await;
+    let spoken_id = eunomia_backend::rid::parse(spoken["id"].as_str().unwrap()).unwrap();
+    let quiet_id = eunomia_backend::rid::parse(quiet["id"].as_str().unwrap()).unwrap();
+    let other = common::register(&app.state, "other@example.com").await;
+    for (thread, owner, role, content) in [
+        (spoken_id.clone(), app.user.id.clone(), "user", "What did we decide about the HARBOUR crossing?"),
+        (spoken_id.clone(), app.user.id.clone(), "assistant", "You decided to keep the harbour crossing closed on Sundays."),
+        // tool output is never searched, and nor is anything another person said
+        (quiet_id.clone(), app.user.id.clone(), "tool", "{\"note\":\"harbour\"}"),
+        (quiet_id.clone(), other.id.clone(), "user", "harbour, from someone else"),
+    ] {
+        common::sys(async { db.test_raw().query("CREATE chat_message SET owner = $owner, thread_id = $thread_id, role = $role, content = $content, tool_calls = $tool_calls, tool_call_id = $tool_call_id")
+            .bind(("owner", owner)).bind(("thread_id", thread))
+            .bind(("role", role.to_string())).bind(("content", content.to_string()))
+            .bind(("tool_calls", Option::<Vec<Value>>::None)).bind(("tool_call_id", (role == "tool").then(|| "call_1".to_string()))).await })
+            .await.unwrap().check().unwrap();
+    }
+
+    let (status, body) = app.http_session("GET", "/api/chat/search?q=harbour", None).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    let hits = body["results"].as_array().unwrap();
+    let titles: Vec<&str> = hits.iter().map(|h| h["title"].as_str().unwrap()).collect();
+    assert_eq!(body["total"], json!(2), "{body}");
+    assert!(titles.contains(&"Harbour bridge budget") && titles.contains(&"Monday notes") && !titles.contains(&"Unrelated"), "{body}");
+    let by_title = hits.iter().find(|h| h["title"] == "Harbour bridge budget").unwrap();
+    assert!(by_title["snippet"].is_null() && by_title["id"] == titled["id"], "a title match has no snippet: {by_title}");
+    let by_words = hits.iter().find(|h| h["title"] == "Monday notes").unwrap();
+    assert!(by_words["snippet"].as_str().unwrap().to_lowercase().contains("harbour crossing"), "{by_words}");
+    assert!(by_words["role"] == "user" || by_words["role"] == "assistant", "{by_words}");
+
+    // one result asked for: one returned, both still counted
+    let (_, body) = app.http_session("GET", "/api/chat/search?q=harbour&limit=1", None).await;
+    assert_eq!((body["results"].as_array().unwrap().len(), &body["total"]), (1, &json!(2)), "{body}");
+    // one letter matches nothing, and nor does a word nobody used
+    for q in ["h", "zeppelin"] {
+        let (status, body) = app.http_session("GET", &format!("/api/chat/search?q={q}"), None).await;
+        assert_eq!((status, &body["total"]), (axum::http::StatusCode::OK, &json!(0)), "{q}: {body}");
+    }
+}

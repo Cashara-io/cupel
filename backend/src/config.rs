@@ -40,6 +40,8 @@ pub struct Settings {
     pub cors_allowed_origins: String,
     pub log_level: String,
     pub update_status_dir: String,
+    /// Where the backup service leaves `status.json` (`BACKUP_STATUS_DIR`, a read-only mount).
+    pub backup_status_dir: String,
     /// `host:port` the HTTP server binds. `BIND_ADDR`, else `0.0.0.0:$PORT` (PORT defaults to 8001).
     pub bind_addr: String,
     /// Public origin of this server, used in OAuth metadata and as the token audience.
@@ -120,6 +122,7 @@ impl Settings {
             cors_allowed_origins: env_or("CORS_ALLOWED_ORIGINS", "http://localhost:3000"),
             log_level: env_or("LOG_LEVEL", "INFO"),
             update_status_dir: env_or("UPDATE_STATUS_DIR", "/update-status"),
+            backup_status_dir: env_or("BACKUP_STATUS_DIR", "/backup-status"),
             bind_addr: env::var("BIND_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", env_or("PORT", "8001"))),
             public_url: env_or("PUBLIC_URL", "http://localhost:8001").trim_end_matches('/').to_string(),
             documents_backend: env_or("EUNOMIA_DOCUMENTS_BACKEND", "").trim().to_string(),

@@ -80,3 +80,25 @@ async fn without_an_updater_https_is_not_configured() {
     let (status, body) = app.http("POST", "/api/https", Some(req), true).await;
     assert_eq!((status, body), (StatusCode::OK, json!({"configured": false})));
 }
+
+#[tokio::test]
+async fn backup_status_is_for_admins_and_follows_the_backup_services_file() {
+    let dir = std::env::temp_dir().join(format!("eunomia-backups-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut settings = common::test_settings();
+    settings.backup_status_dir = dir.to_string_lossy().into_owned();
+    let app = TestApp::with_settings(settings).await; // the first user is the admin
+    let member = common::register(&app.state, "member@example.com").await;
+    let member_token = eunomia_backend::models_user::create_api_token_with(&app.state.control, &member.id, "m", &eunomia_backend::scopes::ALL.iter().map(|s| s.to_string()).collect::<Vec<_>>(), None, None).await.unwrap().token;
+
+    let (status, body) = app.http("GET", "/api/settings/backups", None, true).await;
+    assert_eq!((status, &body["reporting"]), (StatusCode::OK, &json!(false)), "nothing written yet: {body}");
+
+    std::fs::write(dir.join("status.json"), r#"{"started_at":"2026-12-01T00:00:00Z","last_ok_at":"2026-12-06T03:00:09Z","last_ok_name":"daily-20261206T030001Z","last_ok_kb":412,"last_failed_at":null,"kept":15,"key":"env","tz":"UTC","keep_daily":14,"keep_weekly":8}"#).unwrap();
+    let (status, body) = app.http("GET", "/api/settings/backups", None, true).await;
+    assert_eq!((status, &body["reporting"], &body["last_ok_at"], &body["kept"], &body["key"]), (StatusCode::OK, &json!(true), &json!("2026-12-06T03:00:09Z"), &json!(15), &json!("env")), "{body}");
+
+    let (status, body) = http(&app.router, "GET", "/api/settings/backups", None, Some(member_token.as_str()), None).await.0;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a member is refused: {body}");
+    std::fs::remove_dir_all(&dir).ok();
+}

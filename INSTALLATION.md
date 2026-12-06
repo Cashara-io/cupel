@@ -33,3 +33,8 @@ volume. It keeps the last 14 nightly and 8 weekly files and exposes no ports.
    (`fw-backup-db`, port 8211), seeds records, backs up, wipes, restores and
    compares counts. It exits non-zero on mismatch and always cleans up. It never
    touches your live stack.
+5. Check it in the app: Settings, Backups (admins) shows when the last backup
+   ran, its size, the last failure and how many are kept. The backup service
+   writes that report (times, sizes and counts only) to the
+   `eunomia-backup-status` volume, which the backend mounts read-only; it never
+   sees the backups or the key.

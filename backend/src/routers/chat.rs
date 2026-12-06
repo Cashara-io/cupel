@@ -8,7 +8,7 @@
 use std::convert::Infallible;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::sse::{Event, KeepAlive, Sse},
     routing::{delete, get},
     Json, Router,
@@ -34,6 +34,7 @@ const EVENT_CHANNEL_CAPACITY: usize = 64;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/chat/threads", get(list_threads).post(create_thread))
+        .route("/chat/search", get(search_threads))
         .route("/chat/threads/{thread_id}", delete(delete_thread_route).post(send_message))
         .route("/chat/threads/{thread_id}/history", get(thread_history))
 }
@@ -67,6 +68,33 @@ fn parse_thread_id(thread_id: &str) -> AppResult<RecordId> {
 async fn list_threads(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<service::ThreadOut>>> {
     let state = state.org(&user.org).await?;
     Ok(Json(service::list_threads(&state.db, &user.id).await?))
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+struct SearchQuery {
+    /// What to look for, in thread titles and in what was said. Under two characters matches nothing.
+    q: String,
+    /// The most threads to return (default 20, at most 100).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[utoipa::path(
+    operation_id = "searchThreads",
+    get,
+    path = "/api/chat/search",
+    tag = "chat",
+    summary = "Search your chat threads",
+    description = "The caller's own threads whose title or messages contain `q` (case-insensitive), most recently used first, each with the text around the newest match.",
+    params(SearchQuery),
+    responses((status = 200, body = crate::chat::service::ThreadSearch), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn search_threads(State(state): State<AppState>, user: User, Query(q): Query<SearchQuery>) -> AppResult<Json<service::ThreadSearch>> {
+    let state = state.org(&user.org).await?;
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    Ok(Json(service::search_threads(&state.db, &user.id, &q.q, limit).await?))
 }
 
 #[utoipa::path(
@@ -179,6 +207,7 @@ async fn send_message(
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     list_threads,
+    search_threads,
     create_thread,
     delete_thread_route,
     send_message,

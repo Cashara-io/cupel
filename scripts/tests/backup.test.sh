@@ -248,5 +248,23 @@ wait $! 2>/dev/null
 check "the loop logs the failure and keeps going" grep -q 'nightly backup failed' "$TMP/loop.log"
 check "the next night's run still produced a backup" test -n "$(ls "$TMP"/backups/daily-* 2>/dev/null)"
 
+# 9. status.json for Settings > Backups: written only where the status directory exists, holding times,
+#    names and counts (never the key), and a failed run keeps the last good one
+rm -rf "$TMP/backups"/*; mkdir "$TMP/status"
+bk now before >/dev/null 2>&1
+check "no status directory: nothing is written outside the backups" test -z "$(ls -A "$TMP/status")"
+# another prefix: two backups in the same second would otherwise share a name
+BACKUP_STATUS_DIR="$TMP/status" bk now manual >/dev/null 2>&1
+st="$TMP/status/status.json"
+check "a backup writes status.json as one JSON object" sh -c "python3 -c 'import json,sys; json.load(open(sys.argv[1]))' '$st' 2>/dev/null || grep -q '^{\"started_at\":.*}\$' '$st'"
+check "status.json names the backup, its time and a size" grep -Eq '"last_ok_at":"[0-9T:Z-]+","last_ok_name":"manual-[0-9TZ]+","last_ok_kb":[0-9]+' "$st"
+check "status.json counts the backups kept and says the key comes from .env" grep -q '"last_failed_at":null,"kept":2,"key":"env"' "$st"
+check "status.json does not hold the key" sh -c "! grep -rq testkey '$TMP/status'"
+ok_before="$(grep -o '"last_ok_at":"[^"]*"' "$st")"
+echo eunomia > "$SHIM_FAIL"; SHIM_MODE=die BACKUP_STATUS_DIR="$TMP/status" bk now manual >/dev/null 2>&1; rc=$?
+check "a failed backup still fails the command" test "$rc" -ne 0
+check "a failed backup is recorded, and the last good one kept" sh -c "grep -Eq '\"last_failed_at\":\"[0-9T:Z-]+\"' '$st' && grep -qF '$ok_before' '$st'"
+check "a key generated into the volume is reported as such" sh -c "unset BACKUP_ENCRYPTION_KEY; BACKUP_STATUS_DIR='$TMP/status' sh '$SCRIPT' now manual >/dev/null 2>&1; grep -q '\"key\":\"volume\"' '$st'"
+
 echo "backup.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

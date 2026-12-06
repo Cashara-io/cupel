@@ -1,5 +1,40 @@
 # Release notes
 
+## Next release
+
+### Search
+
+- **A search page.** Search (Ctrl+K, or Cmd+K on a Mac) still shows a few matches
+  of each kind; its new last row, "See all results", opens a page with every
+  match. The page has tabs for people and topics, memories, and documents and
+  saved items, and filters for the memory space, the kind of person or topic,
+  and a date range. The search is in the page's address, so a result page can be
+  reloaded, bookmarked or gone back to.
+- **Chats are searchable.** The search page has a Chats tab that finds your own
+  conversations by title and by what was said, shows the text around the match
+  and opens that conversation. Chat has a magnifier that goes straight to it.
+  Only your own chats are searched. `GET /api/chat/search?q=` returns the same
+  results.
+- **Filter boxes on Documents and Memory spaces.** Documents has a "Filter by
+  name" box once there is more than one file; when no name matches it offers to
+  search inside the documents instead. Memory spaces gets the same box once
+  there are six or more shared spaces.
+- **`recall` names the entity a memory is about.** Each memory hit now carries
+  `entity` (its id) and `entity_name`, so an AI app can go from a recalled fact
+  to `entities_get` without a second search. The fields are left out when the
+  entity is gone.
+
+### Backups
+
+- **Settings shows the last backup.** Settings, Backups now says when the last
+  backup ran and how big it was, when one last failed, how many are kept, and
+  whether the backup key is in `.env` or was generated beside the backups (with
+  the command to copy it somewhere safe). The backup service writes one small
+  status file (times, sizes and counts, never the backups or the key) to a new
+  volume, `eunomia-backup-status`, that the backend mounts read-only. Until the
+  backup service has restarted on this release the page says it cannot tell, as
+  before. `GET /api/settings/backups` (admins) returns the same report.
+
 ## 2.4.0
 
 ### Eunomia is now Cupel

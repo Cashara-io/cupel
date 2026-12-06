@@ -2,10 +2,12 @@
 import LoadingSkeleton, { SkeletonTableRows } from "@/components/ui/LoadingSkeleton";
 
 import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowClockwiseIcon, DownloadSimpleIcon, FileCodeIcon, FileTextIcon, FilesIcon, TrashIcon, UploadSimpleIcon, XIcon } from "@phosphor-icons/react/ssr";
 import PageHeader from "@/components/ui/PageHeader";
 import EmptyState from "@/components/ui/EmptyState";
+import FilterField, { matchesFilter } from "@/components/ui/FilterField";
 import StatusLabel, { type StatusTone } from "@/components/ui/StatusLabel";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import ErrorLine, { failure, type Failure } from "@/components/ErrorLine";
@@ -429,6 +431,11 @@ function Documents() {
     if (id) next.set("id", id); else { next.delete("id"); next.delete("chunk"); }
     router.replace(`/documents?${next}`, { scroll: false });
   };
+  // Narrows the rows already loaded, by file name; the server returns the newest 200.
+  const [nameFilter, setNameFilter] = useState("");
+  const shownDocs = docs?.filter((d) => matchesFilter(d.filename, nameFilter)) ?? null;
+  const filtering = nameFilter.trim() !== "";
+  const moreOnServer = docs !== null && (list?.total ?? 0) > docs.length;
   const uploads = useUploads(maxBytes, space, (id) => select(id));
   const input = useRef<HTMLInputElement>(null);
 
@@ -480,8 +487,12 @@ function Documents() {
               <div className="flex flex-wrap items-center gap-3">
                 {docs && (
                   <span className="label">
+                    {filtering && shownDocs ? `${shownDocs.length.toLocaleString()} of ` : ""}
                     {(list?.total ?? docs.length).toLocaleString()} {(list?.total ?? docs.length) === 1 ? "document" : "documents"}
                   </span>
+                )}
+                {((docs?.length ?? 0) > 1 || filtering) && (
+                  <FilterField className="w-[200px]" label="Filter documents by name" placeholder="Filter by name" value={nameFilter} onChange={setNameFilter} />
                 )}
                 {vaults.size > 1 && (
                   <Select
@@ -516,7 +527,17 @@ function Documents() {
                       </td>
                     </tr>
                   )}
-                  {docs?.map((d) => {
+                  {docs !== null && docs.length > 0 && shownDocs?.length === 0 && (
+                    <tr>
+                      <td colSpan={7} style={{ color: "var(--ink-dim)", height: 56 }}>
+                        No document name matches “{nameFilter.trim()}”.{" "}
+                        <Link className="link" href={`/search?q=${encodeURIComponent(nameFilter.trim())}&in=items`}>
+                          Search inside documents
+                        </Link>
+                      </td>
+                    </tr>
+                  )}
+                  {shownDocs?.map((d) => {
                     const on = d.id === selected;
                     return (
                       <tr key={d.id} className={on ? "frame-selected" : undefined} style={on ? { background: "var(--accent-soft)" } : undefined} data-testid="document-row">
@@ -555,6 +576,14 @@ function Documents() {
                 </tbody>
               </table>
             </div>
+            {filtering && moreOnServer && (
+              <p className="text-detail" style={{ color: "var(--ink-dim)" }}>
+                The filter covers the newest {docs?.length.toLocaleString()} documents.{" "}
+                <Link className="link" href={`/search?q=${encodeURIComponent(nameFilter.trim())}&in=items`}>
+                  Search all of them
+                </Link>
+              </p>
+            )}
           </section>
         </div>
 

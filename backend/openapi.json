@@ -2964,6 +2964,67 @@
         ]
       }
     },
+    "/api/chat/search": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Search your chat threads",
+        "description": "The caller's own threads whose title or messages contain `q` (case-insensitive), most recently used first, each with the text around the newest match.",
+        "operationId": "searchThreads",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What to look for, in thread titles and in what was said. Under two characters matches nothing.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most threads to return (default 20, at most 100).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSearch"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/chat/threads": {
       "get": {
         "tags": [
@@ -9271,6 +9332,46 @@
         ]
       }
     },
+    "/api/settings/backups": {
+      "get": {
+        "tags": [
+          "update"
+        ],
+        "summary": "Backup status",
+        "description": "Instance admins. What the backup service last wrote to its status file: when the last backup worked or failed, how many are kept and where the key is held. Never the backups or the key.",
+        "operationId": "getBackupStatus",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/settings/complete-onboarding": {
       "post": {
         "tags": [
@@ -13381,6 +13482,90 @@
             }
           }
         ]
+      },
+      "BackupStatus": {
+        "type": "object",
+        "description": "`GET /settings/backups`: what the backup service last reported. Everything but `reporting` is\nabsent until it has written its status file.",
+        "properties": {
+          "keep_daily": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "keep_weekly": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "kept": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many backups the volume holds now.",
+            "minimum": 0
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the encryption key is held: `env` (BACKUP_ENCRYPTION_KEY in .env) or `volume` (generated\ninto the backup volume, beside the backups)."
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a backup last failed. Later than `last_ok_at` means the newest attempt failed."
+          },
+          "last_ok_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the last backup that worked finished, its name in the backup volume and its size."
+          },
+          "last_ok_kb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_ok_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reporting": {
+            "type": "boolean",
+            "description": "`false`: no status file to read (the backup service is not running, or this server's compose\nfile predates the status volume). The other fields are then absent."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the backup service last started."
+          },
+          "tz": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The time zone the nightly 03:00 run uses."
+          }
+        }
       },
       "BadCell": {
         "type": "object",
@@ -21489,6 +21674,44 @@
           }
         }
       },
+      "ThreadHit": {
+        "type": "object",
+        "description": "One thread a chat search matched. `snippet` is the text around the match in the newest message that\nhas it (`role` says who wrote that message, `matched_at` when); all three are absent when only the\ntitle matched.",
+        "required": [
+          "id",
+          "title",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "matched_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snippet": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
       "ThreadOut": {
         "type": "object",
         "required": [
@@ -21509,6 +21732,26 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "ThreadSearch": {
+        "type": "object",
+        "required": [
+          "results",
+          "total"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ThreadHit"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Every thread that matched, of which `results` holds the first `limit`.",
+            "minimum": 0
           }
         }
       },

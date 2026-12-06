@@ -165,6 +165,9 @@ services:
     # the docker socket. The `updater` service below does the actual update.
     volumes:
       - ./update-status:/update-status
+      # read-only: the one status file the backup service writes (when the last backup ran), for
+      # Settings > Backups. Not the backups themselves, and not their key.
+      - eunomia-backup-status:/backup-status:ro
     networks: [default, secrets]
     depends_on:
       surrealdb:
@@ -277,6 +280,8 @@ services:
       - DOCUMENTS_DIR=/surreal-data/documents
     volumes:
       - eunomia-backups:/backups
+      # status.json for the backend to read (it mounts this read-only): times, sizes and counts only
+      - eunomia-backup-status:/backup-status
       # the database's data volume, for the uploaded documents in it (/surreal-data/documents): written
       # into each backup as documents.tar.enc and restored from it. Nothing else in it is touched.
       - ${SURREAL_DATA_VOLUME:-eunomia-surreal-data-v3}:/surreal-data
@@ -296,5 +301,6 @@ volumes:
   eunomia-surreal-data:
   eunomia-surreal-data-v3:
   eunomia-backups:
+  eunomia-backup-status:
   eunomia-caddy-data:
   eunomia-caddy-config:

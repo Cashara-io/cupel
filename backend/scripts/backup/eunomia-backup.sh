@@ -35,6 +35,11 @@ KEEP_DAILY="${KEEP_DAILY:-14}"
 KEEP_WEEKLY="${KEEP_WEEKLY:-8}"
 DOCS_DIR="${DOCUMENTS_DIR:-/documents}"
 
+# Where the backend can read how the backups are going (Settings > Backups): its own small volume,
+# never the backups or their key. Skipped when the directory is not there (an older compose file).
+STATUS_DIR="${BACKUP_STATUS_DIR:-/backup-status}"
+KEY_SOURCE=env
+
 log() { echo "[backup $(date -u +%FT%TZ)] $*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
 
@@ -50,6 +55,7 @@ MAGIC="EUNOMIA-BK2"
 # copies the volume gets both: set the key in .env to keep them apart.
 need_key() {
   if [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+    KEY_SOURCE=volume
     if [ ! -s "$KEY_FILE" ]; then
       mkdir -p "$(dirname "$KEY_FILE")"
       ( umask 077; openssl rand -base64 32 > "$KEY_FILE" ) || die "could not create $KEY_FILE"
@@ -203,6 +209,36 @@ dump_to() {
   done
 }
 
+# status.json: when the service started, the last backup that worked (time, name, size), the last
+# that failed, how many are kept and where the key is held. Times, names and counts only. Writing it
+# never fails a backup.
+jstr() { if [ -n "$1" ]; then printf '"%s"' "$(printf '%s' "$1" | tr -cd 'A-Za-z0-9:._/+-')"; else printf null; fi; }
+jnum() { case "$1" in ''|*[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac; }
+write_status() {
+  [ -d "$STATUS_DIR" ] && [ -w "$STATUS_DIR" ] || return 0
+  ok="$(cat "$STATUS_DIR/.last-ok" 2>/dev/null || true)"
+  failed="$(cat "$STATUS_DIR/.last-failed" 2>/dev/null || true)"
+  started="$(cat "$STATUS_DIR/.started" 2>/dev/null || true)"
+  # shellcheck disable=SC2086  # three words: time, name, size
+  set -- $ok
+  kept="$(ls -1 "$DIR" 2>/dev/null | grep -vc '\.part$' || true)"
+  {
+    printf '{"started_at":%s,"last_ok_at":%s,"last_ok_name":%s,"last_ok_kb":%s,' "$(jstr "$started")" "$(jstr "${1:-}")" "$(jstr "${2:-}")" "$(jnum "${3:-}")"
+    printf '"last_failed_at":%s,"kept":%s,"key":%s,"tz":%s,"keep_daily":%s,"keep_weekly":%s}\n' \
+      "$(jstr "$failed")" "$(jnum "$kept")" "$(jstr "$KEY_SOURCE")" "$(jstr "${TZ:-UTC}")" "$(jnum "$KEEP_DAILY")" "$(jnum "$KEEP_WEEKLY")"
+  } > "$STATUS_DIR/status.json.tmp" 2>/dev/null && mv "$STATUS_DIR/status.json.tmp" "$STATUS_DIR/status.json" 2>/dev/null || true
+}
+mark_ok() { # mark_ok NAME PATH
+  [ -d "$STATUS_DIR" ] && [ -w "$STATUS_DIR" ] || return 0
+  echo "$(date -u +%FT%TZ) $1 $(du -sk "$2" | cut -f1)" > "$STATUS_DIR/.last-ok" 2>/dev/null || true
+  write_status
+}
+mark_failed() {
+  [ -d "$STATUS_DIR" ] && [ -w "$STATUS_DIR" ] || return 0
+  date -u +%FT%TZ > "$STATUS_DIR/.last-failed" 2>/dev/null || true
+  write_status
+}
+
 do_backup() {
   prefix="${1:-manual}"
   need_key
@@ -228,6 +264,7 @@ do_backup() {
   log "wrote $out ($(du -sk "$out" | cut -f1) KB, databases: $(echo $dbs))"
   rotate daily "$KEEP_DAILY"
   rotate weekly "$KEEP_WEEKLY"
+  mark_ok "$name" "$out"
 }
 
 rotate() { # keep the newest $2 backups (files or directories) named $1-*
@@ -388,13 +425,16 @@ case "${1:-}" in
   loop)
     need_key
     log "nightly backups to $DIR at 03:00 (TZ=${TZ:-UTC}), keeping $KEEP_DAILY daily + $KEEP_WEEKLY weekly"
+    if [ -d "$STATUS_DIR" ] && [ -w "$STATUS_DIR" ]; then date -u +%FT%TZ > "$STATUS_DIR/.started" 2>/dev/null || true; fi
+    write_status
     while :; do
       sleep "$(secs_to_next_3am)"
-      ( do_backup daily ) || log "nightly backup failed, will retry tomorrow"
+      ( do_backup daily ) || { mark_failed; log "nightly backup failed, will retry tomorrow"; }
       [ "$(date +%u)" = 7 ] && { ls -1dt "$DIR"/daily-* | head -1 | while read -r f; do
         cp -R "$f" "$DIR/weekly-${f##*/daily-}"; done; rotate weekly "$KEEP_WEEKLY"; }
+      write_status
     done ;;
-  now) do_backup "${2:-manual}" ;;
+  now) need_key; ( do_backup "${2:-manual}" ) || { mark_failed; exit 1; } ;;
   list) ls -lh "$DIR" ;;
   restore) shift; do_restore "$@" ;;
   erasures) shift; do_erasures "$@" ;;

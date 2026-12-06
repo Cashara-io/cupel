@@ -491,6 +491,98 @@ pub async fn history_all(db: &OrgDb, owner: &RecordId) -> AppResult<Vec<MessageO
     Ok(messages_out(rows))
 }
 
+/// One thread a chat search matched. `snippet` is the text around the match in the newest message that
+/// has it (`role` says who wrote that message, `matched_at` when); all three are absent when only the
+/// title matched.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ThreadHit {
+    pub id: String,
+    pub title: String,
+    #[schema(value_type = String)]
+    pub updated_at: Datetime,
+    pub snippet: Option<String>,
+    pub role: Option<String>,
+    #[schema(value_type = Option<String>)]
+    pub matched_at: Option<Datetime>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ThreadSearch {
+    pub results: Vec<ThreadHit>,
+    /// Every thread that matched, of which `results` holds the first `limit`.
+    pub total: usize,
+}
+
+/// A query shorter than this matches nothing: one letter is in nearly every message.
+pub const SEARCH_MIN_CHARS: usize = 2;
+const SNIPPET_BEFORE: usize = 60;
+const SNIPPET_CHARS: usize = 200;
+
+/// The text around the first place `needle` (already lower-case) appears in `text`, on one line, with
+/// an ellipsis at each end that was cut. `None` when it does not appear.
+pub fn snippet(text: &str, needle: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let at = lower.find(needle)?;
+    // Lower-casing keeps the character count for nearly every script, so the match sits at the same
+    // character in `text`; where it does not, the window is off by a character or two, never wrong text.
+    let hit = lower[..at].chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let start = hit.saturating_sub(SNIPPET_BEFORE).min(chars.len());
+    let end = (start + SNIPPET_CHARS).min(chars.len());
+    let body: String = chars[start..end].iter().collect();
+    let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(format!("{}{body}{}", if start > 0 { "…" } else { "" }, if end < chars.len() { "…" } else { "" }))
+}
+
+/// `owner`'s threads whose title, or what was said in them, contains `query` (case-insensitive),
+/// most recently used first. Only what the person and the assistant wrote is searched, as it reads in
+/// the chat: never tool output or the stored formatting.
+///
+/// It reads all of the owner's messages, as the data export does: one person's chat history is small,
+/// and matching the displayed text (an assistant message is stored as a tree) cannot be done in the query.
+pub async fn search_threads(db: &OrgDb, owner: &RecordId, query: &str, limit: usize) -> AppResult<ThreadSearch> {
+    let needle = query.trim().to_lowercase();
+    if needle.chars().count() < SEARCH_MIN_CHARS {
+        return Ok(ThreadSearch { results: Vec::new(), total: 0 });
+    }
+    let mut res = store::app::CHAT_THREAD_LIST.on(db).bind(("owner", owner.clone())).await?;
+    let threads: Vec<ThreadRow> = res.take(0)?;
+    let mut res = store::app::CHAT_MESSAGES_FOR_OWNER.on(db).bind(("owner", owner.clone())).await?;
+    let mut rows: Vec<MessageRow> = res.take(0)?;
+    // newest first, so the first match kept for a thread is its latest
+    rows.sort_by_key(|row| std::cmp::Reverse(row.created_at));
+    let mut matched = std::collections::HashMap::<String, (String, String, Datetime)>::new();
+    for row in rows {
+        if row.role != "user" && row.role != "assistant" {
+            continue;
+        }
+        let thread = row.thread_id.to_string();
+        if matched.contains_key(&thread) {
+            continue;
+        }
+        if let Some(found) = snippet(&tree::stored_text(&row.role, &row.content), &needle) {
+            matched.insert(thread, (found, row.role, row.created_at));
+        }
+    }
+    let mut hits: Vec<ThreadHit> = Vec::new();
+    for row in threads {
+        let out = thread_out(row);
+        let said = matched.remove(&out.id);
+        if said.is_none() && !out.title.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let (snippet, role, matched_at) = match said {
+            Some((s, r, at)) => (Some(s), Some(r), Some(at)),
+            None => (None, None, None),
+        };
+        hits.push(ThreadHit { id: out.id, title: out.title, updated_at: out.updated_at, snippet, role, matched_at });
+    }
+    hits.sort_by_key(|h| std::cmp::Reverse(h.updated_at));
+    let total = hits.len();
+    hits.truncate(limit);
+    Ok(ThreadSearch { results: hits, total })
+}
+
 async fn persist(db: &OrgDb, turn: &super::turn::Turn, role: &str, content: &str) -> AppResult<()> {
     #[cfg(any(test, feature = "test-support"))]
     if role == "assistant" { crate::sources::mock::chat_write_checkpoint(&turn.thread, "answer_write").await; }
@@ -903,6 +995,20 @@ mod tests {
         let long = "x".repeat(100);
         let title = derive_title(&long);
         assert_eq!(title.chars().count(), 60);
+    }
+
+    #[test]
+    fn snippet_is_the_text_around_the_match_on_one_line() {
+        assert_eq!(snippet("We agreed on the Tuesday launch.", "tuesday").as_deref(), Some("We agreed on the Tuesday launch."));
+        assert_eq!(snippet("no match here", "tuesday"), None);
+        let long = format!("{}\n\nThe  Tuesday\tlaunch {}", "a ".repeat(100), "b ".repeat(200));
+        let s = snippet(&long, "tuesday").unwrap();
+        assert!(s.starts_with('…') && s.ends_with('…'), "{s}");
+        assert!(s.contains("The Tuesday launch"), "whitespace runs and line breaks become one space: {s}");
+        assert!(s.chars().count() <= SNIPPET_CHARS + 2, "{s}");
+        // a multi-byte text is cut on characters, never inside one
+        let s = snippet(&format!("{}Zürich café {}", "é".repeat(90), "ü".repeat(300)), "zürich").unwrap();
+        assert!(s.contains("Zürich café"), "{s}");
     }
 
     #[test]

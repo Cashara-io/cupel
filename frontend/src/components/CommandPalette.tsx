@@ -271,11 +271,16 @@ function Palette({ onClose }: { onClose: () => void }) {
   ]
     .filter((g) => g.items.length > 0)
     .sort((a, b) => best(a) - best(b));
+  // The palette shows a few of each; the search page shows every match, with filters.
+  const allItems: Item[] = searching
+    ? [{ key: "search:all", label: `See all results for “${q}”`, icon: Search, go: () => router.push(`/search?q=${encodeURIComponent(q)}`) }]
+    : [];
   const groups: Group[] = [
     ...navGroups,
     { title: "People & topics", items: entityItems },
     { title: "Memories", items: memoryItems },
     { title: "Documents and saved items", items: recordItems },
+    { title: "More", items: allItems },
   ].filter((g) => g.items.length > 0);
   const items = groups.flatMap((g) => g.items);
 

@@ -1,6 +1,6 @@
 import { haptic } from "@/lib/haptics";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { checkForUpdate, completeOnboarding, getHttpsStatus, getSettings, getUpdateStatus, listOpenaiModels, requestHttps, requestUpdate, updateSettings } from "@/lib/gen";
+import { checkForUpdate, completeOnboarding, getBackupStatus, getHttpsStatus, getSettings, getUpdateStatus, listOpenaiModels, requestHttps, requestUpdate, updateSettings } from "@/lib/gen";
 import type { SettingsUpdate } from "@/lib/gen";
 import type { AppSettings, HttpsStatus, OpenAiModels, UpdateStatus } from "@/lib/types";
 import { call } from "./client";
@@ -13,6 +13,7 @@ export const settingsKeys = {
   models: (baseUrl: string, keySet: boolean) => [...settingsKeys.all, "openai-models", baseUrl, keySet] as const,
   updateStatus: () => [...settingsKeys.all, "update-status"] as const,
   httpsStatus: () => [...settingsKeys.all, "https-status"] as const,
+  backupStatus: () => [...settingsKeys.all, "backup-status"] as const,
 };
 
 export const useSettings = (enabled = true) =>
@@ -49,6 +50,9 @@ export const updateStatusQuery = () => ({
 });
 
 export const useUpdateStatus = () => useQuery(updateStatusQuery());
+
+/** What the backup service last reported (admins only). A backup runs once a night, so a slow poll is enough. */
+export const useBackupStatus = () => useQuery({ queryKey: settingsKeys.backupStatus(), queryFn: () => call(getBackupStatus()), refetchInterval: 60_000 });
 
 // Both just drop a marker for the updater; the Updates tab polls status for the outcome.
 export const useRequestUpdate = () => useMutation({ mutationFn: () => call(requestUpdate()) });

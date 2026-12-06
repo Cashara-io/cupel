@@ -19,6 +19,8 @@ expression: stable
       "arms_hit": 1,
       "vault": "vault:<id2>",
       "vault_name": "Personal",
+      "entity": "person:<id1>",
+      "entity_name": "Alice",
       "index": "<unstable>"
     },
     {
@@ -31,6 +33,8 @@ expression: stable
       "arms_hit": 1,
       "vault": "vault:<id2>",
       "vault_name": "Personal",
+      "entity": "person:<id1>",
+      "entity_name": "Alice",
       "index": "<unstable>"
     }
   ]
