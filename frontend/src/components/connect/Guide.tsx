@@ -117,7 +117,7 @@ export function OsPicker() {
 }
 
 /** Where each app keeps the instructions it follows in every conversation. */
-const INSTRUCTIONS_HOME: Record<AppId, React.ReactNode> = {
+const INSTRUCTIONS_HOME: Record<Exclude<AppId, "mcpfs">, React.ReactNode> = {
   chatgpt: (
     <>
       In ChatGPT, open Settings, then Personalization, then Custom instructions, and paste them into the box about how ChatGPT should respond. If they do not
@@ -147,6 +147,8 @@ export function instructionsToPaste(skill: string | undefined): string {
 /** A guide step: copy the AI instructions and paste them into the app. The connection sends the
  * same text, but not every app reads it, and without it an app rarely looks things up or saves. */
 export function InstructionsStep({ n, app }: { n: number; app: AiApp }) {
+  // a mounted folder has no instructions of its own (its guide has no such step)
+  const home = app.id === "mcpfs" ? null : INSTRUCTIONS_HOME[app.id];
   const settings = useSettings();
   const text = instructionsToPaste(settings.data?.memory_skill);
   return (
@@ -172,7 +174,7 @@ export function InstructionsStep({ n, app }: { n: number; app: AiApp }) {
           <CopyButton value={text} label="Copy AI instructions" size="sm" className="btn-primary self-start" />
         </>
       )}
-      <p>{INSTRUCTIONS_HOME[app.id]}</p>
+      <p>{home}</p>
       <Note>If an admin changes the AI instructions later, copy them from this step again.</Note>
     </GuideStep>
   );
@@ -248,7 +250,9 @@ export function Approved({ connection, onShowSteps }: { connection: Connection; 
   const where =
     app.id === "chatgpt"
       ? `In ChatGPT, start a new chat, type @ and choose ${PRODUCT_NAME}, then paste the question.`
-      : app.id === "other"
+      : app.id === "mcpfs"
+        ? `On the computer where it is mounted, give the question to the recall command with --query.`
+        : app.id === "other"
         ? `In ${connection.name}, start a new conversation and paste the question.`
         : `Start a new ${app.name} session and paste the question.`;
   return (

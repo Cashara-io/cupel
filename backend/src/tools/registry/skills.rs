@@ -63,15 +63,24 @@ impl Skill {
     }
 }
 
-/// SKILL.md style: lowercase letters, digits and hyphens, at most 64 characters, not starting with a hyphen.
-fn valid_name(name: &str) -> bool {
+/// SKILL.md style (agentskills.io): lowercase letters, digits and hyphens, at most 64 characters, starting
+/// with a letter or digit, not ending with a hyphen and with no two hyphens in a row.
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
-    name.len() <= 64 && chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    name.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.ends_with('-')
+        && !name.contains("--")
 }
 
 fn validate(name: &str, description: &str, body: &str) -> AppResult<()> {
     if !valid_name(name) {
-        return Err(AppError::bad_request("name must be 1 to 64 characters: lowercase letters, digits and hyphens, starting with a letter or digit"));
+        return Err(AppError::bad_request(
+            "name must be 1 to 64 characters: lowercase letters, digits and hyphens, starting with a letter or digit, \
+             not ending with a hyphen and with no two hyphens in a row. A skill already saved under a name that breaks \
+             these rules still loads through skill_get; save it under a valid name, then delete the old one",
+        ));
     }
     if description.trim().is_empty() || description.chars().count() > MAX_DESCRIPTION {
         return Err(AppError::bad_request(format!("description must be 1 to {MAX_DESCRIPTION} characters")));
@@ -405,7 +414,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         json!({
             "type": "object",
             "properties": {
-                "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "lowercase letters, digits and hyphens, e.g. deploy-rollback; saving the same name in a vault replaces the skill"},
+                "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "lowercase letters, digits and single hyphens (not at the end), e.g. deploy-rollback; saving the same name in a vault replaces the skill"},
                 "description": {"type": "string", "description": "when to use the skill, in one or two sentences (at most 1024 characters); this and the name are what `skill_find` searches"},
                 "body": {"type": "string", "description": "the skill itself, in Markdown (at most 64 KiB)"},
                 "vault_id": {"type": "string", "description": "keep it in this vault (a vault id or its name, e.g. \"Acme\"); omit for your personal vault"},
@@ -507,10 +516,10 @@ mod tests {
 
     #[test]
     fn names_follow_skill_md_style() {
-        for ok in ["a", "0", "deploy-rollback", "a-", &"a".repeat(64)] {
+        for ok in ["a", "0", "deploy-rollback", "a-b-c", &"a".repeat(64)] {
             assert!(valid_name(ok), "{ok}");
         }
-        for bad in ["", "-a", "A", "has space", "under_score", "ünï", &"a".repeat(65)] {
+        for bad in ["", "-a", "a-", "a--b", "-", "A", "has space", "under_score", "ünï", &"a".repeat(65)] {
             assert!(!valid_name(bad), "{bad}");
         }
     }

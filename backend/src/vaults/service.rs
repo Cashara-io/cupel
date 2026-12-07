@@ -73,6 +73,8 @@ pub struct VaultWithRole {
     #[schema(value_type = Option<String>)]
     pub created_at: Option<Datetime>,
     pub role: String,
+    /// Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser).
+    pub skills_as_resources: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -312,6 +314,10 @@ pub struct Membership {
     #[serde(default)]
     #[surreal(default)]
     pub name: Option<String>,
+    /// Whether the space lets connected AI apps load its owners' skills (0051).
+    #[serde(default)]
+    #[surreal(default)]
+    pub skills_as_resources: Option<bool>,
 }
 
 /// Ownership works for legacy IDs and follows transfers. Prefer signup's id, then vault creation
@@ -374,6 +380,8 @@ pub async fn list_my_vaults(db: &OrgDb, user_id: &RecordId) -> AppResult<Vec<Vau
     let rows = memberships(db, user_id).await?;
     let personal = default_personal_vault_id(user_id, &rows);
     let only = authz::restricted_vault()?;
+    // an org before 0051 has no such setting, whatever a stray value says
+    let skills_known = db.schema_version() >= SKILLS_AS_RESOURCES_SCHEMA;
     Ok(rows
         .into_iter()
         .filter(|r| only.as_ref().is_none_or(|o| o == &r.vault))
@@ -384,6 +392,7 @@ pub async fn list_my_vaults(db: &OrgDb, user_id: &RecordId) -> AppResult<Vec<Vau
             kind: r.kind.unwrap_or_else(default_kind),
             created_at: r.vault_created_at,
             role: r.role,
+            skills_as_resources: skills_known && r.skills_as_resources.unwrap_or(false),
         })
         .collect())
 }
@@ -398,6 +407,8 @@ pub struct VaultDetail {
     pub role: String,
     /// active members, owners included
     pub member_count: usize,
+    /// Connected AI apps may load the skills this space's owners saved.
+    pub skills_as_resources: bool,
 }
 
 /// One vault the caller belongs to, with its member count.
@@ -415,7 +426,7 @@ pub async fn get_vault(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId) -> A
         role: String,
     }
     let rows: Vec<Row> = res.take(0)?;
-    Ok(VaultDetail { id: v.id, name: v.name, kind: v.kind, created_at: v.created_at, role: v.role, member_count: rows.len() })
+    Ok(VaultDetail { id: v.id, name: v.name, kind: v.kind, created_at: v.created_at, role: v.role, member_count: rows.len(), skills_as_resources: v.skills_as_resources })
 }
 
 pub async fn rename_vault(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId, name: &str) -> AppResult<VaultOut> {
@@ -436,6 +447,60 @@ async fn rename_vault_inner(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId,
     let vault = rows.into_iter().next().ok_or_else(|| AppError::internal("vault update returned no row"))?;
     crate::changes::announce(db, vault_id, crate::changes::VAULT_RENAMED, &[]).await;
     Ok(vault.into())
+}
+
+/// Whether `vault` lets connected AI apps load its owners' skills as resources (#269). Off for a space
+/// no one has turned it on for, and for an org whose schema is behind the migration that adds it.
+pub async fn skills_as_resources(db: &OrgDb, vault: &RecordId) -> AppResult<bool> {
+    if db.schema_version() < SKILLS_AS_RESOURCES_SCHEMA {
+        return Ok(false);
+    }
+    let on: Vec<Option<bool>> = store::vaults::SKILLS_AS_RESOURCES.on(db).bind(("vault", vault.clone())).await?.take(0)?;
+    Ok(on.into_iter().flatten().next().unwrap_or(false))
+}
+
+/// The tenant schema version that adds `vault.skills_as_resources` (migration 0051).
+pub const SKILLS_AS_RESOURCES_SCHEMA: i64 = 51;
+
+/// Turns "Allow connected AI apps to load skills this space's owners saved" on or off. An owner of the
+/// space, in the browser only: a token is refused whatever its scopes (what the switch guards against is
+/// an agent). Writes the audit event `vault.skills_as_resources`.
+pub async fn set_skills_as_resources(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId, on: bool) -> AppResult<bool> {
+    let res = set_skills_as_resources_inner(db, user_id, vault_id, on).await;
+    audit_vault_detail(control, user_id, "vault.skills_as_resources", &vault_id.to_string(), &format!("on={on}"), &res).await;
+    res
+}
+
+async fn set_skills_as_resources_inner(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId, on: bool) -> AppResult<bool> {
+    authz::require_session()?;
+    authz::authorize(db, user_id, Action::ManageSettings, vault_id).await?;
+    if db.schema_version() < SKILLS_AS_RESOURCES_SCHEMA {
+        return Err(AppError::coded(ErrorCode::TenantSchemaBehind, "this workspace is being upgraded; try again in a few minutes"));
+    }
+    with_retry(|| async { store::vaults::SET_SKILLS_AS_RESOURCES.on(db).bind(("vault", vault_id.clone())).bind(("on", on)).await?.check() }).await?;
+    crate::changes::announce(db, vault_id, crate::changes::VAULT_SETTINGS_CHANGED, &[]).await;
+    Ok(on)
+}
+
+/// The space as a zip of markdown files (#273), built into a temporary file that the route streams.
+/// An owner of the space with the `vaults:admin` scope; anyone else, a member included, gets the same
+/// refusal, which names neither the space nor its id, and nothing is recorded. The audit event
+/// `vault.export_markdown` is written once the archive is built, before the first byte is sent.
+pub async fn export_markdown(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId) -> AppResult<(tempfile::NamedTempFile, super::export::Stats)> {
+    authz::authorize(db, user_id, Action::Export, vault_id).await.map_err(|e| {
+        if e.code == ErrorCode::VaultForbidden {
+            AppError::coded(ErrorCode::VaultForbidden, "Only an owner of a space can download it as markdown.")
+        } else {
+            e
+        }
+    })?;
+    let name = match store::get::<VaultFullRow>(db, vault_id).await? {
+        Some(v) => v.name,
+        None => return Err(AppError::coded(ErrorCode::VaultForbidden, "Only an owner of a space can download it as markdown.")),
+    };
+    let (file, stats) = super::export::build(db, vault_id, &name, super::export::Hooks::default()).await?;
+    crate::audit::record_as_caller_detail(control, user_id, "vault.export_markdown", &vault_id.to_string(), "ok", &format!("entities={}", stats.entities)).await;
+    Ok((file, stats))
 }
 
 /// Owner-only. Deletes the vault's documents (their stored files too, first, so a failure leaves the
@@ -527,6 +592,17 @@ fn outcome<T>(res: &AppResult<T>) -> &str {
         Ok(_) => "ok",
         Err(e) => e.code.as_str(),
     }
+}
+
+/// [`audit_vault`] for an event whose detail is fixed text (a setting's new value), not something the caller typed.
+async fn audit_vault_detail<T>(control: &ControlDb, user_id: &RecordId, action: &str, space: &str, detail: &str, res: &AppResult<T>) {
+    if refused_access(res) {
+        crate::audit::record_as_caller_detail(control, user_id, action, HIDDEN_SPACE, outcome(res), "").await;
+        return;
+    }
+    // a failed attempt names no space (see audit_vault)
+    let space = if res.is_err() { "" } else { space };
+    crate::audit::record_as_caller_detail(control, user_id, action, space, outcome(res), detail).await;
 }
 
 /// [`audit_vault`] for an event that names other spaces too (a rename's old name, the sources of a
@@ -882,8 +958,10 @@ async fn accept_invitation_inner(db: &OrgDb, user_id: &RecordId, vault_id: &Reco
     let vault = rows.into_iter().next().ok_or_else(|| AppError::bad_request("no pending invitation for this vault"))?;
     crate::changes::announce(db, vault_id, crate::changes::VAULT_INVITATION_ACCEPTED, &[]).await;
     let v: VaultOut = vault.into();
-    let personal = default_personal_vault_id(user_id, &memberships(db, user_id).await?);
-    Ok(VaultWithRole { is_default: personal.as_ref() == Some(vault_id), id: v.id, name: v.name, kind: v.kind, created_at: v.created_at, role: m.role })
+    let rows = memberships(db, user_id).await?;
+    let personal = default_personal_vault_id(user_id, &rows);
+    let skills_as_resources = rows.iter().find(|r| &r.vault == vault_id).and_then(|r| r.skills_as_resources).unwrap_or(false);
+    Ok(VaultWithRole { is_default: personal.as_ref() == Some(vault_id), id: v.id, name: v.name, kind: v.kind, created_at: v.created_at, role: m.role, skills_as_resources })
 }
 
 /// Decline (delete) a pending invitation into `vault_id`.

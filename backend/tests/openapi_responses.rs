@@ -34,6 +34,15 @@ impl Checker {
 
     /// Call `op` at the concrete `path` and validate the 200 body. Returns the body.
     async fn call(&mut self, op: &str, path: &str, body: Option<Value>) -> Value {
+        self.call_as(op, path, body, false).await
+    }
+
+    /// [`Self::call`] in the browser (a session cookie), for a route that refuses tokens.
+    async fn call_session(&mut self, op: &str, path: &str, body: Option<Value>) -> Value {
+        self.call_as(op, path, body, true).await
+    }
+
+    async fn call_as(&mut self, op: &str, path: &str, body: Option<Value>, session: bool) -> Value {
         let (template, method) = self.locate(op);
         let want: Vec<&str> = template.split('/').collect();
         let path_only = path.split('?').next().unwrap();
@@ -43,7 +52,7 @@ impl Checker {
             assert!(w.starts_with('{') || w == g, "{op}: {path} does not match {template}");
         }
 
-        let (status, json) = self.app.http(&method.to_uppercase(), path, body, true).await;
+        let (status, json) = if session { self.app.http_session(&method.to_uppercase(), path, body).await } else { self.app.http(&method.to_uppercase(), path, body, true).await };
         assert_eq!(status, StatusCode::OK, "{op}: {json}");
 
         let schema = &self.spec["paths"][&template][&method]["responses"]["200"]["content"]["application/json"]["schema"];
@@ -66,6 +75,7 @@ async fn vault_responses_match_their_schemas() {
     let created = c.call("createVault", "/api/vaults", Some(json!({"name": "Team"}))).await;
     let id = created["id"].as_str().unwrap().to_string();
     c.call("renameVault", &format!("/api/vaults/{id}"), Some(json!({"name": "Crew"}))).await;
+    c.call_session("setVaultSkillsAsResources", &format!("/api/vaults/{id}/skills-as-resources"), Some(json!({"on": true}))).await;
     c.call("listMembers", &format!("/api/vaults/{id}/members"), None).await;
     // the health report: pending until the job has run, then the stored report; both match the schema
     let pending = c.call("getVaultHealth", &format!("/api/vaults/{id}/health"), None).await;
@@ -136,6 +146,36 @@ async fn connector_and_source_responses_match_their_schemas() {
     c.call("getSnapshot", "/api/snapshot", None).await;
     c.call("listSources", "/api/sources", None).await;
     c.call("getSourcesStatus", "/api/sources/status", None).await;
+}
+
+/// #273: the export is a zip, not JSON, so it is checked by its declared content types, then called for real.
+#[tokio::test]
+async fn the_export_declares_a_zip_and_answers_one() {
+    let c = Checker::new().await;
+    let (template, method) = c.locate("exportVaultMarkdown");
+    assert_eq!((template.as_str(), method.as_str()), ("/api/vaults/{vault_id}/export.zip", "get"));
+    let op = &c.spec["paths"][&template][&method];
+    assert!(op["responses"]["200"]["content"]["application/zip"].is_object(), "{op}");
+    assert!(op["responses"]["default"]["content"]["application/problem+json"].is_object(), "{op}");
+    let team = c.app.tool("vault_create", json!({"name": "Team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    let path = format!("/api/vaults/{team}/export.zip");
+    let ((status, _), _) = common::http(&c.app.router, "GET", &path, None, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let req = axum::http::Request::builder().uri(&path).header("authorization", format!("Bearer {}", c.app.token)).body(axum::body::Body::empty()).unwrap();
+    let resp = c.app.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers()["content-type"], "application/zip");
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..2], b"PK", "a zip");
+    // a refusal is the declared problem body
+    let (status, body) = c.app.http("GET", "/api/vaults/not-a-vault/export.zip", None, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut root = c.spec["components"]["schemas"]["Problem"].clone();
+    root["components"] = c.spec["components"].clone();
+    let errors: Vec<String> = jsonschema::validator_for(&root).unwrap().iter_errors(&body).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?} {body}");
 }
 
 /// Guards the checker itself: a body that disagrees with the schema must fail.

@@ -6,6 +6,8 @@
 //! scope cut from Hindsight's agentic multi-round loop.
 //!
 
+use std::time::Duration;
+
 use serde::Deserialize;
 use serde_json::{json, Value};
 use surrealdb::types::RecordId;
@@ -111,6 +113,12 @@ fn recall_only(query: &str, items: &[RecallItem], note: Option<&str>, incomplete
 /// Token budget for the memories reflect hands the model (or the agent, in recall-only mode).
 const REFLECT_TOKENS: usize = 6_000;
 
+/// With less than this left of the request's own deadline ([`crate::deadline`]), no model call is started.
+const MIN_MODEL_TIME: Duration = Duration::from_millis(1_500);
+/// Kept back from that deadline to send the reply when the model call runs out of time.
+const MODEL_REPLY_RESERVE: Duration = Duration::from_millis(300);
+const NO_TIME_NOTE: &str = "No time left to write an answer within this connection's deadline.";
+
 pub async fn reflect(
     db: &OrgDb,
     settings: &Settings,
@@ -135,9 +143,10 @@ pub async fn reflect(
             Err(crate::ai::Refusal::NotConfigured) => recall_only(query, &items, None, &incomplete),
             // a refusal is not a failure: the agent gets the recalled memories and is told why there is no synthesis
             Err(refused) => recall_only(query, &items, Some(&refused.into_error().message), &incomplete),
-            Ok(grant) => match synthesize(query, &items, &grant, &incomplete).await {
-                Ok(v) => v,
-                Err(e) => {
+            Ok(grant) => match in_time(synthesize(query, &items, &grant, &incomplete)).await {
+                None => recall_only(query, &items, Some(NO_TIME_NOTE), &incomplete),
+                Some(Ok(v)) => v,
+                Some(Err(e)) => {
                     tracing::warn!("reflect: model call failed, returning recalled memories: {}", e.message);
                     recall_only(query, &items, Some(&format!("server model call failed: {}", e.message)), &incomplete)
                 }
@@ -148,6 +157,16 @@ pub async fn reflect(
         out["incomplete"] = json!(incomplete);
     }
     Ok(out)
+}
+
+/// The model call within the request's own deadline, if it has one: `None` when there is too little
+/// time left to start it, or it does not finish in what is left.
+async fn in_time<T>(call: impl std::future::Future<Output = T>) -> Option<T> {
+    match crate::deadline::left(Duration::ZERO) {
+        None => Some(call.await),
+        Some(left) if left < MIN_MODEL_TIME => None,
+        Some(left) => tokio::time::timeout(left - MODEL_REPLY_RESERVE, call).await.ok(),
+    }
 }
 
 /// Told to the model (or the agent, in recall-only mode) when the memories it got may be incomplete.
@@ -176,7 +195,7 @@ async fn synthesize(query: &str, items: &[RecallItem], grant: &crate::ai::Grant,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
             }),
-            std::time::Duration::from_secs(120),
+            Duration::from_secs(120),
         )
         .await?;
 

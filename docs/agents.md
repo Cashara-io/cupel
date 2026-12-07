@@ -145,6 +145,64 @@ with read-only tools, which can `recall` but not save. Sources:
 [OpenAI: connect ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt),
 [developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt).
 
+## Mount Cupel as files (mcpfs)
+
+[mcpfs](https://github.com/openai/mcpfs) mounts an MCP server as a folder: Cupel's tools become commands and its pages become files. It calls itself a developer demo, and it runs on Linux only. These steps were tried with commit `48b359f59f`. The same steps, with your server's address filled in, are under **Connect your AI app**, mcpfs.
+
+1. Under **Settings, API tokens**, create a token named `mcpfs` that has **Read memories** only (`memory:read`), is bound to one memory space and has an expiry.
+2. Build it (it needs Rust, a C compiler, `pkg-config`, the OpenSSL development headers and FUSE 3):
+
+   ```bash
+   git clone https://github.com/openai/mcpfs
+   cd mcpfs
+   git checkout 48b359f59f
+   cargo build --locked --release -p mcpfs-fusefs
+   ```
+
+3. Mount it. The token is read with a silent prompt, so it is neither shown nor kept in your shell history. Use an `https://` address: mcpfs sends the token as it is, so over plain `http://` anyone on the way can read it. The mount runs in the foreground.
+
+   ```bash
+   sudo install -d -o "$USER" /mnt/cupel
+   read -rsp 'Token: ' MCPFS_BEARER_TOKEN; echo; export MCPFS_BEARER_TOKEN
+   target/release/mcpfs-fusefs mount 'https://host/mcp?deadline_ms=4500&pages=2000' /mnt/cupel
+   ```
+
+4. From a second terminal:
+
+   ```bash
+   /mnt/cupel/tools/recall --query 'What did we decide about pricing?' | jq
+   ls /mnt/cupel/resources/cupel/vaults
+   cat /mnt/cupel/resources/cupel/vaults/*/index.md
+   grep -ri 'pricing' /mnt/cupel/resources
+   ```
+
+5. Unmount when you finish, and forget the token:
+
+   ```bash
+   fusermount3 -u -- /mnt/cupel
+   unset MCPFS_BEARER_TOKEN
+   ```
+
+If `cat` prints nothing for a page, your `cat` reads it by the size mcpfs reports before the first read, which is 0 (the `cat` in newer Ubuntu releases does this; GNU `cat` does not). `dd if=<page> status=none` reads it.
+
+Limits:
+
+- The names of the files are fixed at mount time; mount again to see new pages.
+- What a file says can be up to 30 seconds old.
+- Anyone who can run the mounted tools acts with the token.
+- After upgrading Cupel, unmount and mount again. Until then every command fails.
+- A large `grep -r` can reach the per-token rate limit (`RATE_LIMIT_TOKEN_PER_MIN`, 600 by default).
+- `pages=N` lists the first N pages of each space. `--resource URI` on the mount command adds a page beyond that.
+
+### A connection that says how long it waits (`deadline_ms`)
+
+mcpfs gives up on a request after 5 seconds. `deadline_ms` on the `/mcp` URL (1,000 to 120,000, anything else is refused with HTTP 400) tells Cupel to answer sooner. It applies to the one request that carries it.
+
+- `recall` stops each part of its search in time to answer, and names what did not finish in `incomplete`.
+- `reflect` does the same, then asks the model only if there is time. Without it, the reply is the recalled memories (`mode: "recall_only"`) with the note "No time left to write an answer within this connection's deadline."
+- Below 60,000, the tools that can run long are refused before they start: `scenario_run`, `ontology_suggest`, `ontology_automap`, `consolidate_observations`, `vault_merge`, `vault_clone`, `document_upload` and `document_import_rows`.
+- Every other tool works as it does without it.
+
 ## The memory skill
 
 Admins can add **AI instructions** (a page under Advanced in the sidebar, shown to admins only):
@@ -583,12 +641,22 @@ Never ask the user to paste a password, API key or token into the chat. Ask Cupe
    for example `{"op": "template", "inputs": {"key": "eu://.../stripe_api_key"}, "params": {"template": "Bearer {{key}}"}}`.
    Responses come back with the value scrubbed. You never see it, and there is no tool that shows it.
 
+### Pages to read (MCP resources)
+
+Besides tools, `/mcp` serves the memory as markdown resources, for clients that attach resources or mount a server as files. Every page is generated on each read from the same data `entities_get` returns, with no model call; nothing is stored.
+
+- `cupel://vaults/{vault_key}/entities/{table}/{key}.md`: one entity. Frontmatter (`id`, `kind`, `vault`, `aliases`, `entity_updated_at`), its observation (with "This summary is out of date." when stale), "Facts" newest first by the date Cupel was last told them, "History" (the latest 200 superseded facts), "Links" to the other entities' pages and "Properties". `{table}` is the record's table (`person`, `organisation`, `location`, `repository`, `file`, `symbol`, or `entity` for a custom kind).
+- `cupel://vaults/{vault_key}/index.md`: a space's first 2,000 entities grouped by kind, each with a description and its page URI, and the space's entity total.
+
+`resources/list` returns `eunomia://skill`, then one index per space the token can read, 500 entries per response with an opaque `nextCursor`. Entity pages are listed only when the `/mcp` URL carries `pages=N` (1 to 5,000): each space then lists its first N pages in name order (a custom kind's `kind`, then name) after its index. Without it no page is listed, and every page stays readable by URI. `resources/templates/list` returns the page URI template. A page, an index or a cursor in a space the token cannot read answers exactly like one that does not exist (`-32002`, or `-32602` for a cursor).
+
 ### Agent skills
 
 An agent can save a skill it learned (the same shape as a `SKILL.md`: a name, a description of when to use
 it, and a Markdown body) and any agent can find it later:
 
-- `skill_save` takes `name` (lowercase letters, digits and hyphens, at most 64 characters), `description`
+- `skill_save` takes `name` (lowercase letters, digits and hyphens, at most 64 characters, not ending with a hyphen
+  and with no two hyphens in a row, as the [Agent Skills](https://agentskills.io/specification) rules say), `description`
   (at most 1024 characters) and `body` (Markdown, at most 64 KiB), and keeps it in your personal vault, or
   in `vault_id` (an id or a vault name). Saving the same name in the same vault replaces the skill. It
   needs write access to the vault. It embeds the name and description right away when an embedding
@@ -612,6 +680,57 @@ skills: they read as not found.
 These are different from the built-in [memory skill](#the-memory-skill), the one set of instructions that
 tells agents when to recall and what to remember. Agent skills are many, are written by agents, and live
 in a vault like any other memory.
+
+#### Skills as resources
+
+A space's owner can let connected AI apps load its skills as `skill://` resources (a client that attaches
+resources, or a Cupel mounted as files, then sees them). It is off for every space. An owner turns it on
+in the space's panel, in the browser: `POST /api/vaults/<id>/skills-as-resources` `{"on": true}` refuses
+every token, whatever its scopes, because what it guards against is an agent. `vault_get` and `vault_list`
+return `skills_as_resources`.
+
+- Only a skill an **owner of the space** saved is exposed. A skill any other member saved stays available
+  through `skill_get` and `skill_list` and is never listed or readable by `skill://` URI, so turning the
+  switch on does not let a member place instructions that other people's AI apps load by themselves.
+  Saving over a skill makes you its author, so a member who re-saves an owner's skill takes it out of
+  the listing.
+- `resources/list` offers your own memory skill as `skill://cupel/eunomia-memory/SKILL.md` right after
+  `eunomia://skill`, then, in each space that allows it, after that space's index and pages:
+  `skill://cupel/{vault_key}/{name}/SKILL.md`, by name. Skills do not count toward `pages=N`.
+- A read returns a frontmatter block with exactly two keys, `name` and `description` (each a JSON string),
+  then the body. A space with the switch off, a skill a member saved, a name that breaks the rules above
+  and a missing skill all answer with the same `-32002`.
+
+#### Export a space as markdown files
+
+`GET /api/vaults/<id>/export.zip` downloads a space as a zip of plain files you can read, diff and keep
+in git. In the web app it is **Download as markdown** in the space's panel, behind a confirmation: the
+download is plain files, and anyone you give it to can read everything in the space.
+
+- **Who.** An owner of the space, with the `vaults:admin` scope (a session, or a token that has it).
+  A member who is not an owner, someone who is not a member, and a token without the scope all get a
+  refusal that names neither the space nor its id. Owner-only is a policy about files leaving Cupel, not a
+  boundary: a member can already read every page and copy the space.
+- **Contents.** `README.md` (when it was made, the space's name, how many entities, what is left out),
+  `index.md` (every entity, grouped by kind, one line each) and `entities/{table}/{key}.md`, the same page
+  an MCP client reads at `cupel://vaults/<vault_key>/entities/{table}/{key}.md`, with each relation link
+  rewritten to a relative path inside the archive. A relation to something that is not in the archive is
+  plain text. Entries use the same percent-encoding as the page URIs; an entity whose key would decode to
+  something with a `/` in it, or to `.` or `..`, is left out and the README says how many.
+- **Left out.** Source records, uploaded documents, chat, settings, and superseded facts beyond the 200
+  most recent a page lists.
+- **Consistency.** One pass over the space lists the entities first; a page is then loaded, rendered and
+  dropped 200 entities at a time. Each page is consistent, the archive is not a snapshot of the whole space:
+  an entity made after the list is left out, and one deleted before its page is loaded is a one-line page
+  ("This entry changed while the export was being made.") so its links still resolve.
+- **The download.** The archive is built into a temporary file (stored, not compressed) before the first
+  byte is sent, then streamed in 64 KiB pieces and deleted when the response ends or the client goes away.
+  The file is named `cupel-space-{vault_key}.zip`, never by the space's name, and the response is
+  `Cache-Control: no-store`. If the server cannot write the file (its disk is full) the answer is
+  `export.storage_full` (507), nothing is sent and no temporary file is left. The web app's proxy cuts a
+  request off at 960 seconds.
+- **Audit.** One `vault.export_markdown` event per archive built (the space and who asked), written before
+  the first byte is sent whether or not the download then completes. A refused request writes none.
 
 Known gap: `vault_clone` and `vault_merge` do not copy skills yet, and there is no page for them in the
 web app.

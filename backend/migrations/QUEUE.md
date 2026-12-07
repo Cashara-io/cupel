@@ -8,9 +8,9 @@ Owned by the lead. One line per reserved migration number (docs/architecture/nex
 - States: `reserved`, `locked`, `merged`. Applied files are immutable, so a number never changes once its file is on `main`.
 - `scripts/ci/check-migrations.sh` (the `scripts` CI job) checks that the numbers in `MIGRATIONS` and `CONTROL_MIGRATIONS` are contiguous and unique, that every file is registered under its own number and name, and that a file whose number is listed here is `locked` or `merged` under the same name.
 
-Tenant set: 0044 is the audit chain's access reviews (compliance PR03); 0045 is subject export and erasure (compliance PR08); 0046 is fact dates (#249); 0047 is the space health report (#271); 0048 is dream runs (#276); 0049 is per-person heat (#275) and 0050 saved answers (#274). Next free: 0051.
+Tenant set: 0044 is the audit chain's access reviews (compliance PR03); 0045 is subject export and erasure (compliance PR08); 0046 is fact dates (#249); 0047 is the space health report (#271); 0048 is dream runs (#276); 0049 is per-person heat (#275); 0050 is saved answers (#274); 0051 is the skills-as-resources switch (#269); 0052 is where a space membership came from (#278). Next free: 0053.
 
-Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension to user records (PR #162); 0009 is enforced MFA (compliance PR04); 0010 is the audit chain (compliance PR03); 0011 is subject erasure (compliance PR08); 0012 is organisation invitations (#247); 0013 is account recovery by email (Hosted: email and recovery); 0014 is the organisation admin policy (Hosted: organisation admin); 0015 is the organisation plan and the operator API (Hosted: plans and operator API); 0016 is model spend, the organisation's own key and the AI switch (Hosted: AI metering). Next free: 0017.
+Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension to user records (PR #162); 0009 is enforced MFA (compliance PR04); 0010 is the audit chain (compliance PR03); 0011 is subject erasure (compliance PR08); 0012 is organisation invitations (#247); 0013 is account recovery by email (Hosted: email and recovery); 0014 is the organisation admin policy (Hosted: organisation admin); 0015 is the organisation plan and the operator API (Hosted: plans and operator API); 0016 is model spend, the organisation's own key and the AI switch (Hosted: AI metering). 0017 is where admin rights came from (#277); 0018 is the sign-up setting (#279). Next free: 0019.
 
 | set | number | name | lane | PR | state |
 |---|---|---|---|---|---|
@@ -43,6 +43,7 @@ Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension t
 | tenant | 0048 | dream | Dream runs: tidy-up passes with undo | #276 | locked |
 | tenant | 0049 | entity_heat | Memory: per-person heat | #275 | locked |
 | tenant | 0050 | saved_answer | Memory: saved answers | #274 | locked |
+| tenant | 0051 | skills_as_resources | MCP resources: skills (#269) | #269 | locked |
 | control | 0007 | secret_audit_index | L3 Broker | #123 (#122), 2.0.9 | merged |
 | control | 0008 | user_admin_suspend | Admin (#144) | #162, 2.0.9 | merged |
 | control | 0009 | mfa | Compliance PR04 (enforced MFA) | #244 | locked |
@@ -53,6 +54,6 @@ Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension t
 | control | 0014 | org_admin_policy | Hosted: organisation admin |  | locked |
 | control | 0015 | org_plan | Hosted: plans and operator API |  | locked |
 | control | 0016 | ai_usage | Hosted: AI metering |  | locked |
-| control | 0018 | user_admin_source | OIDC admin groups (#277) | | reserved |
-| control | 0019 | signup_setting | Sign-up setting in Settings (#279) | | reserved |
-| tenant | 0052 | vault_member_source | Shared spaces from provider groups (#278) | | reserved |
+| control | 0017 | user_admin_source | OIDC admin groups | #277 | locked |
+| control | 0018 | signup_setting | Sign-up setting in Settings | #279 | locked |
+| tenant | 0052 | vault_member_source | Shared spaces from provider groups | #278 | locked |

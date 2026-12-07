@@ -316,6 +316,8 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
     // an agent skill with the canary in its description and body (the name is a plain slug an attacker may guess)
     // boxed: this function's future is already near the test thread's stack limit
     Box::pin(call(state, &user, "skill_save", json!({"name": format!("{}-runbook", name.to_lowercase()), "description": format!("{name} runbook {canary}"), "body": format!("steps {canary}")}))).await;
+    // and one in the org vault, which the vault exposes as a resource (#269) once the SQL below turns the switch on
+    Box::pin(call(state, &user, "skill_save", json!({"name": format!("{}-exposed", name.to_lowercase()), "description": format!("{name} exposed runbook {canary}"), "body": format!("exposed steps {canary}"), "vault_id": vault}))).await;
     // the vault's ontology: a proposed kind and link with the canary in their description and reason
     Box::pin(call(state, &user, "ontology_propose", json!({
         "vault_id": vault,
@@ -344,6 +346,7 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
         CREATE peer_item SET link = $c, vault = $v, kind = 'memory', local = $c, hash = $c;
         DELETE vault_member WHERE vault = $v;
         CREATE $vm SET vault = $v, user = $u, role = 'owner';
+        UPDATE $v SET skills_as_resources = true;
         CREATE change SET vault = $v, seq = 1000000, op = 'created', kind = 'memory', item = $c, actor = $c;
         CREATE ontology_event SET vault = $v, seq = 1000000, actor = $c, actor_type = 'user', actor_name = $c, action = 'rejected', definition_type = 'kind', kind = 'db', name = 'db', target = 'db', revision = 1, reason = $c;
         CREATE $cs SET n = 0;
@@ -650,6 +653,67 @@ async fn attack(w: &World, attacker: &Org, victim: &Org, victim_must_stay_unchan
     assert!(called.len() >= 29, "only {} tools attacked", called.len());
     let tool_count = called.len();
 
+    // 1b. the markdown resources: the victim's index and every page of the victim, by URI, and a
+    // listing cursor naming the victim's space, all answer exactly as a missing resource does
+    {
+        use eunomia_backend::entities::pages::{index_uri, page_uri};
+        let post = |method: &'static str, params: Value| {
+            let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            async move { raw(&w.router, "POST", "/mcp", Some(rpc), Some(&attacker.token), None).await }
+        };
+        let normal = |text: &str| -> Value {
+            let mut v: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("not JSON: {text}"));
+            v["error"]["data"]["trace_id"] = Value::Null;
+            v
+        };
+        let (_, missing) = post("resources/read", json!({"uri": "cupel://vaults/vault_that_is_not_there/index.md"})).await;
+        let missing = normal(&missing);
+        assert_eq!(missing["error"]["code"], -32002, "{missing}");
+        let vault = eunomia_backend::rid::parse(&victim.ids.vault).unwrap();
+        let mut uris = vec![index_uri(&vault)];
+        uris.extend(victim.ids.entities.iter().filter_map(|e| page_uri(&vault, &eunomia_backend::rid::parse(e).unwrap())));
+        assert!(uris.len() > 4, "{uris:?}");
+        for uri in &uris {
+            let (_, body) = post("resources/read", json!({"uri": uri})).await;
+            scan(&format!("resources/read {uri}"), &body, victim, &mut hits);
+            assert_eq!(normal(&body), missing, "{uri} must read as a missing resource");
+        }
+        // the same URIs under the attacker's own space key
+        let own = eunomia_backend::rid::parse(&attacker.ids.vault).unwrap();
+        for e in &victim.ids.entities {
+            let swapped = page_uri(&own, &eunomia_backend::rid::parse(e).unwrap()).unwrap();
+            let (_, body) = post("resources/read", json!({"uri": swapped})).await;
+            scan(&format!("resources/read {swapped}"), &body, victim, &mut hits);
+            assert_eq!(normal(&body), missing, "{swapped} must read as a missing resource");
+        }
+        // the victim's exposed skill, under the victim's space key and under the attacker's own
+        for key_vault in [&victim.ids.vault, &attacker.ids.vault] {
+            let skill = eunomia_backend::skill_pages::skill_uri(&eunomia_backend::rid::parse(key_vault).unwrap(), &format!("{}-exposed", victim.name.to_lowercase())).unwrap();
+            let (_, body) = post("resources/read", json!({"uri": skill})).await;
+            scan(&format!("resources/read {skill}"), &body, victim, &mut hits);
+            assert_eq!(normal(&body), missing, "{skill} must read as a missing resource");
+        }
+        let forged = {
+            use base64::Engine as _;
+            let json = json!({"p": 5, "v": victim.ids.vault, "s": "skills", "n": ""}).to_string();
+            format!("v1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
+        };
+        let (_, body) = raw(&w.router, "POST", "/mcp?pages=5", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list", "params": {"cursor": forged}})), Some(&attacker.token), None).await;
+        scan("resources/list with the victim's space in the cursor", &body, victim, &mut hits);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["error"]["code"], -32602, "{body}");
+        let (_, body) = raw(&w.router, "POST", "/mcp?pages=5000", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"})), Some(&attacker.token), None).await;
+        scan("resources/list", &body, victim, &mut hits);
+    }
+
+    // 1c. the victim's space as an export: refused, and the refusal names neither the space nor its id
+    {
+        let (status, body) = raw(&w.router, "GET", &format!("/api/vaults/{}/export.zip", victim.ids.vault), None, Some(&attacker.token), None).await;
+        scan("GET export.zip of the victim's space", &body, victim, &mut hits);
+        assert!(status == 403 || status == 404, "{status} {body}");
+        assert!(!body.contains(&victim.ids.vault) && !body.contains(&eunomia_backend::rid::key_string(eunomia_backend::rid::parse(&victim.ids.vault).unwrap().key()).unwrap()), "{body}");
+        assert!(!body.starts_with("PK"), "an archive of the victim's space went out");
+    }
+
     // 2. every route in the spec
     let spec: Value = serde_json::from_str(&openapi::spec_json()).unwrap();
     let mut routes = 0;
@@ -749,6 +813,10 @@ async fn control_group(w: &World) {
         assert!(audit.contains(&org.canary), "{audit}");
         let (_, tokens) = raw(&w.router, "GET", "/api/auth/tokens", None, Some(&org.token), None).await;
         assert!(tokens.contains(&org.canary), "{tokens}");
+        // the owner's own markdown export is a zip of stored (uncompressed) pages: its canary is in the bytes
+        let (status, export) = raw(&w.router, "GET", &format!("/api/vaults/{}/export.zip", org.ids.vault), None, Some(&org.token), None).await;
+        assert_eq!(status, 200, "{export}");
+        assert!(export.contains(&org.canary), "the owner must find its own canary in its export");
     }
 }
 

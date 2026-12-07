@@ -1,0 +1,37 @@
+---
+source: tests/pages_snapshots.rs
+expression: "pages::render_entity_md(&fixture_page())"
+---
+---
+id: "person:ada"
+kind: "person"
+vault: "vault:team"
+aliases: ["Ada", "Countess \"A\""]
+entity_updated_at: "2026-03-05T09:30:00Z"
+---
+
+# Ada Lovelace
+
+This summary is out of date.
+
+Ada Lovelace is the CTO of Acme and lives in London. She wrote the first program.
+
+## Facts
+
+- 2026-03-04T09:30:00Z: Ada is the CTO of Acme (memory memory:cto, source cache\_record:note1, happened 2026-03-02T09:30:00Z)
+- 2026-03-03T09:30:00Z: Ada lives in \*London\* & works from home (memory memory:home)
+- 2026-03-02T09:30:00Z: Met Ada at \[the conference\] (memory memory:met, happened 2026-03-01T09:30:00Z)
+
+## History
+
+- 2026-03-01T09:30:00Z: Ada was an intern (memory memory:intern)
+
+## Links
+
+- knows, outgoing: person:gone
+- reports to, incoming: [Bob](cupel://vaults/team/entities/person/bob.md)
+- works at, outgoing: [Acme (Pty) Ltd](cupel://vaults/team/entities/organisation/acme.md)
+
+## Properties
+
+- ledger_code: L-42

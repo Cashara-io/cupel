@@ -247,6 +247,38 @@ async fn entities_and_vaults(app: &TestApp) -> Value {
         assert!(keys.iter().flatten().all(|k| *k == k.to_lowercase()), "{kind}: {keys:?}");
     }
 
+    // markdown pages: the catalogue's keyset queries (every table, every starting point), the entity counts
+    // and an entity page's lookups of the other end of a relation
+    {
+        use eunomia_backend::entities::pages::{self, After};
+        pages::catalogue_page(&db, &vault, None, 50).await.unwrap();
+        for t in 0..7 {
+            for (k, n) in [("", ""), ("db", "Thing db")] {
+                pages::catalogue_page(&db, &vault, Some(&After { t, k: k.into(), n: n.into() }), 5).await.unwrap();
+            }
+        }
+        pages::count_entities(&db, &vault).await.unwrap();
+        for table in eunomia_backend::entities::service::ENTITY_TABLES {
+            for from in [eunomia_backend::store::entities::CatalogueFrom::Start, eunomia_backend::store::entities::CatalogueFrom::AfterName, eunomia_backend::store::entities::CatalogueFrom::AfterKind] {
+                eunomia_backend::store::entities::explain_catalogue(&db, table, from)
+                    .bind(("vault", vault.clone())).bind(("limit", 5)).bind(("kind", "db")).bind(("name", "Thing"))
+                    .await.unwrap().check().unwrap();
+            }
+        }
+        // the export's batched page loader: one lookup of rows per entity table
+        {
+            let ids: Vec<surrealdb::types::RecordId> = eunomia_backend::entities::service::ENTITY_TABLES.iter().map(|t| surrealdb::types::RecordId::new(*t, "absent")).collect();
+            let loaded = eunomia_backend::entities::service::load_entity_pages(&db, &vault, &ids, &std::collections::HashMap::new()).await.unwrap();
+            assert!(loaded.iter().all(|(_, page)| page.is_none()));
+        }
+        let person = app.tool("memory_write", json!({"subject_name": "Thing person", "subject_kind": "person", "text": "a person fact"})).await["entity"]["id"].as_str().unwrap().to_string();
+        let custom = app.tool("memory_write", json!({"subject_name": "Thing db", "subject_kind": "db", "text": "a db fact"})).await["entity"]["id"].as_str().unwrap().to_string();
+        let related = app.tool("entity_relate", json!({"from_id": person, "to_id": custom, "label": "reads"})).await;
+        assert!(related.get("error").is_none(), "{related}");
+        let page = eunomia_backend::authz::as_system(eunomia_backend::entities::service::load_entity_page(&db, app.control(), &app.user.id, &eunomia_backend::rid::parse(&person).unwrap())).await.unwrap().unwrap();
+        assert_eq!(page.related.len(), 1);
+    }
+
     // vault clone and merge (find_by_name, entities_in_vault, copy_entity, count_entities)
     let vaults = app.tool("vault_list", json!({})).await;
     let a = vaults["results"][0]["id"].as_str().unwrap().to_string();

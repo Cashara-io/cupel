@@ -19,6 +19,7 @@ import {
   removeMember,
   renameVault,
   setMemberRole,
+  setVaultSkillsAsResources,
   transferOwnership,
   undoVaultDream,
 } from "@/lib/gen";
@@ -139,6 +140,9 @@ const useVaultMutation = <V, R>(fn: (v: V) => Promise<R>) => {
 
 export const useCreateVault = () =>
   useVaultMutation(({ name, kind = "org" }: { name: string; kind?: VaultKind }) => call(createVault({ body: { name, kind } })));
+/** An owner, in the browser: let connected AI apps load the skills this space's owners saved. */
+export const useSetSkillsAsResources = () =>
+  useVaultMutation(({ id, on }: { id: string; on: boolean }) => call(setVaultSkillsAsResources({ path: { vault_id: id }, body: { on } })));
 export const useRenameVault = () =>
   useVaultMutation(({ id, name }: { id: string; name: string }) => call(renameVault({ path: { vault_id: id }, body: { name } })));
 // Leaving or deleting ends your access: refresh everything except that vault's own members, which would now answer 403.

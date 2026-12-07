@@ -77,7 +77,18 @@ pub const ACCESSIBLE_IDS: Stmt =
 /// Active memberships, including the ownership and vault age used to choose a Personal default.
 pub const MY_MEMBERSHIPS: Stmt = Stmt::new(
     "vaults.my_memberships",
-    r#"SELECT vault, role, vault.kind AS kind, vault.name AS name, vault.created_at AS vault_created_at, created_at FROM vault_member WHERE user = $user AND status = "active" ORDER BY created_at"#,
+    r#"SELECT vault, role, vault.kind AS kind, vault.name AS name, vault.created_at AS vault_created_at, vault.skills_as_resources AS skills_as_resources, created_at FROM vault_member WHERE user = $user AND status = "active" ORDER BY created_at"#,
+);
+
+/// Whether a space lets connected AI apps load its owners' skills (0051; NONE: off).
+pub const SKILLS_AS_RESOURCES: Stmt = Stmt::new("vaults.skills_as_resources", "SELECT VALUE skills_as_resources FROM $vault");
+
+pub const SET_SKILLS_AS_RESOURCES: Stmt = Stmt::new("vaults.set_skills_as_resources", "UPDATE $vault SET skills_as_resources = $on RETURN NONE");
+
+/// The users who are active owners of `$vault`.
+pub const ACTIVE_OWNERS: Stmt = Stmt::new(
+    "vaults.active_owners",
+    r#"SELECT VALUE user FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active""#,
 );
 
 pub const RENAME: Stmt = Stmt::new("vaults.rename", "UPDATE $id SET name = $name RETURN AFTER");
@@ -310,6 +321,9 @@ pub const ALL: &[&Stmt] = &[
     &MEMBERSHIP_ANY,
     &ACCESSIBLE_IDS,
     &MY_MEMBERSHIPS,
+    &SKILLS_AS_RESOURCES,
+    &SET_SKILLS_AS_RESOURCES,
+    &ACTIVE_OWNERS,
     &RENAME,
     &DELETE_VAULT,
     &DELETE_VAULT_HEAT,

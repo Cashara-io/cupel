@@ -17,8 +17,13 @@ fn keys(value: &Value, expected: &[&str]) {
 }
 
 async fn invoke(app: &TestApp, token: &str, tool: &str, args: Value, mcp: bool) -> (StatusCode, String, Value) {
+    invoke_at(app, token, "", tool, args, mcp).await
+}
+
+/// [`invoke`] with a query string on the MCP URL.
+async fn invoke_at(app: &TestApp, token: &str, query: &str, tool: &str, args: Value, mcp: bool) -> (StatusCode, String, Value) {
     let (path, body) = if mcp {
-        ("/mcp".to_string(), json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":tool, "arguments":args}}))
+        (format!("/mcp{query}"), json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":tool, "arguments":args}}))
     } else {
         (format!("/api/tools/{tool}"), args)
     };
@@ -104,5 +109,21 @@ async fn foreign_vault_refusals_keep_their_rest_and_mcp_contracts() {
                 eprintln!("CONTRACT {tool} mcp={mcp}: status={status}, code={code}");
             }
         }
+    }).await;
+}
+
+#[tokio::test]
+async fn a_slow_tool_refused_for_a_short_deadline_is_a_tool_error_over_mcp() {
+    Box::pin(async {
+        let app = TestApp::new().await;
+        let (status, trace, body) = invoke_at(&app, &app.token, "?deadline_ms=4500", "vault_clone", json!({"vault_id":"personal"}), true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        keys(&body["result"], &["content", "isError"]);
+        assert_eq!(body["result"]["isError"], true);
+        let value: Value = serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        keys(&value, &["error", "code", "trace_id"]);
+        assert_eq!(value["code"], "validation.invalid");
+        assert_eq!(value["trace_id"], trace);
+        assert_eq!(value["error"], "vault_clone can take longer than this connection's deadline of 4500 ms, so it was not run. Call it on a connection without deadline_ms, or with one of at least 60000.");
     }).await;
 }

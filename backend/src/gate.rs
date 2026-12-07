@@ -102,6 +102,8 @@ pub fn explicit_class(method: &Method, path: &str) -> Option<Class> {
         ["api", "documents", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),
         // dreams (#276) are memory work, not vault administration: listing them is a read, undoing one a write
         ["api", "vaults", _, "dreams", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),
+        // a space as a download of plain files: an owner's, so an admin scope even though it is a GET (#273)
+        ["api", "vaults", _, "export.zip"] => Vault(scopes::VAULTS_ADMIN),
         ["api", "vaults", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::VAULTS_ADMIN }),
         // the live stream of what changes in the caller's vaults (#132): read-only, filtered to the token's vault
         ["api", "events", "ws"] => Vault(scopes::MEMORY_READ),

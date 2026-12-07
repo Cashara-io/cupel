@@ -7,7 +7,7 @@ test.describe("Home", () => {
 
     await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Which AI app do you use?" })).toBeVisible();
-    for (const app of ["ChatGPT", "Claude Code", "Codex", "Other apps"]) await expect(page.getByRole("link", { name: new RegExp(`^${app}`) })).toBeVisible();
+    for (const app of ["ChatGPT", "Claude Code", "Codex", "mcpfs", "Other apps"]) await expect(page.getByRole("link", { name: new RegExp(`^${app}`) })).toBeVisible();
     // Nothing connected yet, so no success is claimed.
     await expect(page.getByText(/is connected$/)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Or start with your own information" })).toBeVisible();

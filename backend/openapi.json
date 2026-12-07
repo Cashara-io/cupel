@@ -1704,106 +1704,6 @@
         ]
       }
     },
-    "/api/answers": {
-      "get": {
-        "tags": [
-          "answers"
-        ],
-        "summary": "The answers saved in a space",
-        "description": "Newest first, stale ones included. A saved answer is never a fact and never evidence.",
-        "operationId": "listSavedAnswers",
-        "parameters": [
-          {
-            "name": "vault_id",
-            "in": "query",
-            "description": "the space",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AnswerList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          },
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/answers/{answer_id}": {
-      "delete": {
-        "tags": [
-          "answers"
-        ],
-        "summary": "Delete a saved answer",
-        "operationId": "deleteSavedAnswer",
-        "parameters": [
-          {
-            "name": "answer_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeletedBody"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          },
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -10524,14 +10424,14 @@
         ]
       }
     },
-    "/api/vaults/{vault_id}/dreams": {
+    "/api/vaults/{vault_id}/export.zip": {
       "get": {
         "tags": [
           "vaults"
         ],
-        "summary": "A space's dreams",
-        "description": "The tidy-up passes agents ran on the space with `dream` (newest first): who, when, how many changes, whether undone, and whether the caller may undo it (the person who ran it, or an owner).",
-        "operationId": "listVaultDreams",
+        "summary": "Download the space as markdown files (owner)",
+        "description": "A zip of `README.md`, `index.md` and one page per entity under `entities/`. The download is plain files: anyone who has them can read everything in the space. Owner only, with the `vaults:admin` scope.",
+        "operationId": "exportVaultMarkdown",
         "parameters": [
           {
             "name": "vault_id",
@@ -10544,122 +10444,11 @@
         ],
         "responses": {
           "200": {
-            "description": "",
+            "description": "ZIP of markdown files",
             "content": {
-              "application/json": {
+              "application/zip": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DreamRun"
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          },
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/vaults/{vault_id}/dreams/{run_id}/undo": {
-      "post": {
-        "tags": [
-          "vaults"
-        ],
-        "summary": "Undo a dream",
-        "description": "Reverts what a dream changed, newest first, in one transaction: links it made are removed and fields it edited are put back unless they changed since (those are listed in `skipped`, and the rest is still reverted). The person who ran it or an owner of the space may; once only. Facts are never touched.",
-        "operationId": "undoVaultDream",
-        "parameters": [
-          {
-            "name": "vault_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "run_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UndoOut"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "cookie": []
-          },
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
-    "/api/vaults/{vault_id}/health": {
-      "get": {
-        "tags": [
-          "vaults"
-        ],
-        "summary": "What in a space needs attention",
-        "description": "The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
-        "operationId": "getVaultHealth",
-        "parameters": [
-          {
-            "name": "vault_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HealthReport"
+                  "type": "string"
                 }
               }
             }
@@ -12190,6 +11979,62 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/skills-as-resources": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Let connected AI apps load this space's owners' skills as resources (owner, browser session only)",
+        "operationId": "setVaultSkillsAsResources",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillsAsResourcesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillsAsResourcesOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/transfer": {
       "post": {
         "tags": [
@@ -13066,20 +12911,6 @@
           },
           "name": {
             "type": "string"
-          }
-        }
-      },
-      "AnswerList": {
-        "type": "object",
-        "required": [
-          "results"
-        ],
-        "properties": {
-          "results": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/SavedAnswerOut"
-            }
           }
         }
       },
@@ -14088,33 +13919,6 @@
           "new_password": {
             "type": "string",
             "description": "The same rules as sign-up (8 characters, at most 72 bytes)."
-          }
-        }
-      },
-      "ChangeLogCheck": {
-        "type": "object",
-        "required": [
-          "count",
-          "behind",
-          "top",
-          "counter"
-        ],
-        "properties": {
-          "behind": {
-            "type": "boolean"
-          },
-          "count": {
-            "type": "integer",
-            "format": "int64",
-            "description": "1 when the counter is behind the log, else 0."
-          },
-          "counter": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "top": {
-            "type": "integer",
-            "format": "int64"
           }
         }
       },
@@ -15437,91 +15241,6 @@
           }
         }
       },
-      "DreamRun": {
-        "type": "object",
-        "required": [
-          "id",
-          "user_id",
-          "started_at",
-          "ends_at",
-          "changes",
-          "undone",
-          "can_undo"
-        ],
-        "properties": {
-          "can_undo": {
-            "type": "boolean",
-            "description": "The caller may undo it: it is not undone, and they ran it or own the space."
-          },
-          "changes": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "ends_at": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "started_at": {
-            "type": "string"
-          },
-          "undone": {
-            "type": "boolean"
-          },
-          "user_email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "user_id": {
-            "type": "string",
-            "description": "Who ran it."
-          }
-        }
-      },
-      "DuplicateCheck": {
-        "type": "object",
-        "required": [
-          "total",
-          "capped",
-          "examples"
-        ],
-        "properties": {
-          "capped": {
-            "type": "boolean",
-            "description": "The check stopped at 10,000 pairs: there may be more."
-          },
-          "examples": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DuplicateExample"
-            }
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Pairs found, less the examples dropped since (an entity gone)."
-          }
-        }
-      },
-      "DuplicateExample": {
-        "type": "object",
-        "description": "Two entities of one kind that are probably the same thing; `left` has the smaller id.",
-        "required": [
-          "left",
-          "right"
-        ],
-        "properties": {
-          "left": {
-            "$ref": "#/components/schemas/PairEntity"
-          },
-          "right": {
-            "$ref": "#/components/schemas/PairEntity"
-          }
-        }
-      },
       "EnabledBody": {
         "type": "object",
         "required": [
@@ -15587,34 +15306,6 @@
           "secret": {
             "type": "string",
             "description": "The secret in base32, for typing into an authenticator app by hand. Shown only now."
-          }
-        }
-      },
-      "EntityCheck": {
-        "type": "object",
-        "required": [
-          "total",
-          "examples"
-        ],
-        "properties": {
-          "examples": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ExampleEntity"
-            },
-            "description": "The first 200 of them in catalogue order (table, then name), as named now; one deleted since is left out."
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why the check says nothing, when it was skipped."
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Every entity the check found."
           }
         }
       },
@@ -15997,26 +15688,6 @@
           }
         }
       },
-      "ExampleEntity": {
-        "type": "object",
-        "description": "An entity named in a check, as it is now.",
-        "required": [
-          "id",
-          "name",
-          "kind"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
       "ExportRow": {
         "type": "object",
         "description": "What the exports list shows (never the archive).",
@@ -16169,23 +15840,6 @@
           "secret": {
             "type": "string",
             "description": "Shown once. Send it as `Authorization: Bearer <secret>`, or sign the body with it\n(`X-Eunomia-Signature: sha256=<hex HMAC-SHA256>`). Rotate to get a new one."
-          }
-        }
-      },
-      "FactRef": {
-        "type": "object",
-        "description": "The fact a missing link was found in, as it is now.",
-        "required": [
-          "id",
-          "text"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "text": {
-            "type": "string",
-            "description": "Untrusted text: written by anyone who could write to the space, or extracted from a document."
           }
         }
       },
@@ -16560,115 +16214,6 @@
             }
           }
         }
-      },
-      "HealthReport": {
-        "type": "object",
-        "description": "The stored report with each example's current name and kind, or `{\"status\": \"pending\"}`.",
-        "required": [
-          "status"
-        ],
-        "properties": {
-          "change_seq": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The space's change-log counter when the run was queued."
-          },
-          "computed_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When the checks ran (RFC 3339)."
-          },
-          "likely_duplicate": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/DuplicateCheck",
-                "description": "Entities of one kind that are probably the same thing."
-              }
-            ]
-          },
-          "missing_link": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/MissingLinkCheck",
-                "description": "Facts that name an entity their subject is not linked to (a report from before this check has none)."
-              }
-            ]
-          },
-          "no_links": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EntityCheck"
-              }
-            ]
-          },
-          "ontology_seq": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64"
-          },
-          "status": {
-            "$ref": "#/components/schemas/HealthStatus"
-          },
-          "structural": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/StructuralChecks"
-              }
-            ]
-          },
-          "stuck_summary": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EntityCheck"
-              }
-            ]
-          },
-          "thin": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/EntityCheck"
-              }
-            ]
-          },
-          "vault": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "HealthStatus": {
-        "type": "string",
-        "enum": [
-          "pending",
-          "ready"
-        ]
       },
       "HeldOut": {
         "type": "object",
@@ -18736,58 +18281,6 @@
           }
         }
       },
-      "MissingLinkCheck": {
-        "type": "object",
-        "required": [
-          "total",
-          "capped",
-          "skipped_names",
-          "examples"
-        ],
-        "properties": {
-          "capped": {
-            "type": "boolean",
-            "description": "The check stopped at 10,000 pairs: there may be more."
-          },
-          "examples": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MissingLinkExample"
-            },
-            "description": "The first 200 in catalogue order of the fact's subject, as they are now."
-          },
-          "skipped_names": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Names left out because facts of more than 50 different subjects use them: a common word, not a reference."
-          },
-          "total": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run)."
-          }
-        }
-      },
-      "MissingLinkExample": {
-        "type": "object",
-        "description": "A fact on `from` that names `to`, which `from` is not linked to.",
-        "required": [
-          "from",
-          "to",
-          "fact"
-        ],
-        "properties": {
-          "fact": {
-            "$ref": "#/components/schemas/FactRef"
-          },
-          "from": {
-            "$ref": "#/components/schemas/PairEntity"
-          },
-          "to": {
-            "$ref": "#/components/schemas/PairEntity"
-          }
-        }
-      },
       "ModelsOut": {
         "type": "object",
         "required": [
@@ -19365,34 +18858,6 @@
           "has_account",
           "pending_claim"
         ]
-      },
-      "PairEntity": {
-        "type": "object",
-        "description": "An entity named in a pair, as it is now, with its visible aliases.",
-        "required": [
-          "id",
-          "name",
-          "kind",
-          "aliases"
-        ],
-        "properties": {
-          "aliases": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The aliases a person set (never the internal merge redirects)."
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
       },
       "PatchBody": {
         "type": "object",
@@ -20644,31 +20109,6 @@
           }
         }
       },
-      "RecordsCheck": {
-        "type": "object",
-        "required": [
-          "count",
-          "capped",
-          "ids"
-        ],
-        "properties": {
-          "capped": {
-            "type": "boolean",
-            "description": "The list reached its limit (1,000): there may be more."
-          },
-          "count": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Record ids (memories or relations), not entity ids."
-          }
-        }
-      },
       "RecoveryCodesOut": {
         "type": "object",
         "required": [
@@ -21339,53 +20779,6 @@
           }
         }
       },
-      "SavedAnswerOut": {
-        "type": "object",
-        "description": "A saved answer as a tool or route returns it.",
-        "required": [
-          "id",
-          "vault",
-          "question",
-          "answer",
-          "cited",
-          "stale",
-          "mine",
-          "created_at"
-        ],
-        "properties": {
-          "answer": {
-            "type": "string"
-          },
-          "cited": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The memories it rests on (their ids). Only ever memories."
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "mine": {
-            "type": "boolean",
-            "description": "Saved by the caller."
-          },
-          "question": {
-            "type": "string"
-          },
-          "stale": {
-            "type": "boolean",
-            "description": "A cited memory was deleted or changed since the answer was saved: recall no longer returns it."
-          },
-          "vault": {
-            "type": "string",
-            "description": "The space it is filed in (its id)."
-          }
-        }
-      },
       "Seats": {
         "type": "object",
         "description": "Seats in use, in the words the billing service needs.",
@@ -21541,7 +20934,6 @@
           "embedding_model",
           "chat_model",
           "owner_name",
-          "personalise_ranking",
           "sync_intervals",
           "sync_check_connectivity",
           "theme",
@@ -21580,10 +20972,6 @@
           },
           "owner_name": {
             "type": "string"
-          },
-          "personalise_ranking": {
-            "type": "boolean",
-            "description": "Rank the entities you open, write about and link a little higher in recall, for you only. Default true."
           },
           "sync_check_connectivity": {
             "type": "boolean",
@@ -21646,13 +21034,6 @@
               "null"
             ],
             "description": "The user's own name, used by email extraction so facts about the mailbox owner have a subject (\"\" = unknown)"
-          },
-          "personalise_ranking": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing."
           },
           "sync_check_connectivity": {
             "type": [
@@ -21820,24 +21201,27 @@
           }
         }
       },
-      "Skipped": {
+      "SkillsAsResourcesBody": {
         "type": "object",
         "required": [
-          "change",
-          "id",
-          "reason"
+          "on"
         ],
         "properties": {
-          "change": {
-            "type": "string",
-            "description": "`link`, or the field: `name`, `aliases` or `summary`."
-          },
-          "id": {
-            "type": "string",
-            "description": "The link or entity the change was about."
-          },
-          "reason": {
-            "type": "string"
+          "on": {
+            "type": "boolean",
+            "description": "Whether connected AI apps may load the skills this space's owners saved."
+          }
+        }
+      },
+      "SkillsAsResourcesOut": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "The setting after the change."
           }
         }
       },
@@ -22088,29 +21472,6 @@
           "on": {
             "type": "boolean",
             "description": "Only approved kinds and links."
-          }
-        }
-      },
-      "StructuralChecks": {
-        "type": "object",
-        "required": [
-          "dangling_memories",
-          "misfiled_memories",
-          "dangling_relations",
-          "change_log"
-        ],
-        "properties": {
-          "change_log": {
-            "$ref": "#/components/schemas/ChangeLogCheck"
-          },
-          "dangling_memories": {
-            "$ref": "#/components/schemas/RecordsCheck"
-          },
-          "dangling_relations": {
-            "$ref": "#/components/schemas/RecordsCheck"
-          },
-          "misfiled_memories": {
-            "$ref": "#/components/schemas/RecordsCheck"
           }
         }
       },
@@ -22764,31 +22125,6 @@
           }
         }
       },
-      "UndoOut": {
-        "type": "object",
-        "required": [
-          "run_id",
-          "undone",
-          "skipped"
-        ],
-        "properties": {
-          "run_id": {
-            "type": "string"
-          },
-          "skipped": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Skipped"
-            },
-            "description": "Changes left as they are, each with why. A skip never stops the rest."
-          },
-          "undone": {
-            "type": "integer",
-            "description": "Changes reverted.",
-            "minimum": 0
-          }
-        }
-      },
       "UpdateAck": {
         "type": "object",
         "description": "Body of `POST /update/request` and `/update/check`.",
@@ -23211,7 +22547,8 @@
           "id",
           "name",
           "kind",
-          "role"
+          "role",
+          "skills_as_resources"
         ],
         "properties": {
           "created_at": {
@@ -23234,6 +22571,10 @@
           },
           "role": {
             "type": "string"
+          },
+          "skills_as_resources": {
+            "type": "boolean",
+            "description": "Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser)."
           }
         }
       },

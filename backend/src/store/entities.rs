@@ -243,6 +243,21 @@ pub const EDGES_IN_IN_VAULT: Stmt =
 pub const MEMORIES_OF: Stmt =
     Stmt::new("entities.memories_of", "SELECT * FROM memory WHERE subject = $id AND vault = $vault ORDER BY created_at DESC");
 
+/// The batched forms of the three reads above, for the markdown export (#273): one query for a page of
+/// entities instead of one per entity.
+/// Not filtered by vault here: with both `subject` and `vault` indexed the planner ANDs the two (reading
+/// every memory of the space), so the caller keeps the rows of its own vault.
+pub const MEMORIES_OF_MANY: Stmt =
+    Stmt::new("entities.memories_of_many", "SELECT * FROM memory WHERE subject IN $ids ORDER BY created_at DESC");
+pub const EDGES_OUT_MANY: Stmt =
+    Stmt::new("entities.edges_out_many", "SELECT * FROM relates_to WHERE in IN $ids AND out.vault = $vault");
+pub const EDGES_IN_MANY: Stmt =
+    Stmt::new("entities.edges_in_many", "SELECT * FROM relates_to WHERE out IN $ids AND in.vault = $vault");
+
+/// The rows of the entities `$ids` that are in `$vault`, by record id. (`WHERE id IN $ids AND vault = $vault`
+/// on the table reads the whole space through the vault index and filters; this reads only the ids.)
+pub const ROWS_BY_IDS: Stmt = Stmt::new("entities.rows_by_ids", "SELECT * FROM $ids WHERE vault = $vault");
+
 pub const EDGES_AMONG: Stmt = Stmt::new(
     "entities.edges_among",
     "SELECT * FROM relates_to WHERE $ids CONTAINS in AND $ids CONTAINS out",
@@ -401,7 +416,15 @@ pub const CUSTOM_KINDS_IN: Stmt = Stmt::new(
 pub const UPSERT_APP_SETTINGS: Stmt =
     Stmt::new("entities.upsert_app_settings", "UPSERT $id SET owner = $owner RETURN AFTER");
 
+/// The current observation of each of `$ids` (an entity page, an index, `resources/list`): one
+/// range per id through `memory_subject_type_idx`.
+pub const OBSERVATIONS_OF: Stmt = Stmt::new(
+    "entities.observations_of",
+    "SELECT subject, text, status, updated_at, created_at FROM memory WHERE subject IN $ids AND type = \"observation\"",
+);
+
 pub const ALL: &[&Stmt] = &[
+    &OBSERVATIONS_OF,
     &MERGE_ALIASES,
     &WRITE_OBSERVATION,
     &WRITE_FACT,
@@ -421,6 +444,10 @@ pub const ALL: &[&Stmt] = &[
     &EDGES_OUT_IN_VAULT,
     &EDGES_IN_IN_VAULT,
     &MEMORIES_OF,
+    &MEMORIES_OF_MANY,
+    &ROWS_BY_IDS,
+    &EDGES_OUT_MANY,
+    &EDGES_IN_MANY,
     &EDGES_AMONG,
     &EDGES_TOUCHING,
     &EDGES_IN_DIRECTION,
@@ -465,6 +492,57 @@ pub fn select_by_vault<'a>(db: &'a OrgDb, table: &str, ordered: bool, by_kind: b
     } else {
         dynamic(db, "entities.select_by_vault", format!("SELECT * FROM {table} WHERE vault = $vault{k}"))
     }
+}
+
+/// `id`, `name` and `kind` of those of `$ids` (all in `table`) that are in `$vault`: the other end of a
+/// relation on an entity page.
+pub fn related_names<'a>(db: &'a OrgDb, table: &str) -> Q<'a> {
+    let kind = if table == "entity" { ", kind" } else { "" };
+    dynamic(db, "entities.related_names", format!("SELECT id, name{kind} FROM {table} WHERE id IN $ids AND vault = $vault"))
+}
+
+/// Where a catalogue page of one entity table starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueFrom {
+    /// The first row of the table (of the kind, for the custom table).
+    Start,
+    /// After `$name` (and within `$kind`, for the custom table).
+    AfterName,
+    /// The custom table only: the kinds after `$kind`.
+    AfterKind,
+}
+
+/// One page of a space's entities in one table, in catalogue order: by `name` (a built-in kind's own
+/// table, `{kind}_vault_name_idx`), or by `kind` then `name` in the custom table
+/// (`entity_vault_kind_name_idx`). `$vault`, `$limit`, and `$name` / `$kind` as `from` needs.
+pub fn catalogue_sql(table: &str, from: CatalogueFrom) -> String {
+    let custom = table == "entity";
+    let (filter, order) = match (custom, from) {
+        (false, CatalogueFrom::Start) => ("", "name"),
+        (false, _) => (" AND name > $name", "name"),
+        (true, CatalogueFrom::Start) => ("", "kind, name"),
+        (true, CatalogueFrom::AfterName) => (" AND kind = $kind AND name > $name", "name"),
+        (true, CatalogueFrom::AfterKind) => (" AND kind > $kind", "kind, name"),
+    };
+    let kind = if custom { ", kind" } else { "" };
+    format!("SELECT id, name{kind}, summary FROM {table} WHERE vault = $vault{filter} ORDER BY {order} LIMIT $limit")
+}
+
+pub fn catalogue<'a>(db: &'a OrgDb, table: &str, from: CatalogueFrom) -> Q<'a> {
+    assert!(crate::entities::service::ENTITY_TABLES.contains(&table));
+    dynamic(db, "entities.catalogue", catalogue_sql(table, from))
+}
+
+#[cfg(feature = "test-support")]
+pub fn explain_catalogue<'a>(db: &'a OrgDb, table: &str, from: CatalogueFrom) -> Q<'a> {
+    assert!(crate::entities::service::ENTITY_TABLES.contains(&table));
+    dynamic(db, "entities.explain_catalogue", format!("{} EXPLAIN", catalogue_sql(table, from)))
+}
+
+/// How many entities `$vault` has in `table`.
+pub fn count_in_vault<'a>(db: &'a OrgDb, table: &str) -> Q<'a> {
+    assert!(crate::entities::service::ENTITY_TABLES.contains(&table));
+    dynamic(db, "entities.count_in_vault", format!("SELECT count() AS n FROM {table} WHERE vault = $vault GROUP ALL"))
 }
 
 pub fn create_entity<'a>(db: &'a OrgDb, table: &str) -> Q<'a> {

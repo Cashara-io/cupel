@@ -5,7 +5,7 @@ import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 // and sharing it with another Cupel (both folded away), then "Hand over this space" and "Leave or delete" (copy, leave,
 // delete) at the very bottom.
 import { useEffect, useRef, useState } from "react";
-import { CopyIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
+import { CopyIcon, DownloadSimpleIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
 import ErrorLine, { failure, type Failure } from "@/components/ErrorLine";
 import Select from "@/components/Select";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -17,6 +17,7 @@ import DreamSection from "./DreamSection";
 import HealthSection from "./HealthSection";
 import OntologySection from "./OntologySection";
 import SavedAnswers from "./SavedAnswers";
+import { downloadSpaceMarkdown } from "@/lib/api";
 import type { Vault, VaultRole } from "@/lib/types";
 import { useMe } from "@/lib/queries/auth";
 import {
@@ -29,6 +30,7 @@ import {
   useRenameVault,
   usePendingInvites,
   useSetMemberRole,
+  useSetSkillsAsResources,
   useVaultCounts,
   useVaultMembers,
 } from "@/lib/queries/vaults";
@@ -66,6 +68,44 @@ const ROLE_OPTIONS = [
   { value: "member", label: "Member" },
   { value: "owner", label: "Owner" },
 ];
+
+/** An owner's switch: whether connected AI apps may load the skills this space's owners saved. */
+function SkillsAsResourcesSwitch({ vault }: { vault: Vault }) {
+  const setSkills = useSetSkillsAsResources();
+  const [error, setError] = useState<Failure | null>(null);
+  const on = vault.skills_as_resources === true;
+  async function toggle(next: boolean) {
+    setError(null);
+    try {
+      await setSkills.mutateAsync({ id: vault.id, on: next });
+    } catch (e) {
+      setError(failure(e, "Could not change that. Try again."));
+    }
+  }
+  return (
+    <section className="px-5 sm:px-6 py-5 flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)" }} aria-label="Skills for AI apps">
+      <label htmlFor={`skills-as-resources-${vault.id}`} className="flex items-start gap-3 max-w-[68ch] cursor-pointer">
+        <input
+          id={`skills-as-resources-${vault.id}`}
+          type="checkbox"
+          role="switch"
+          className="mt-1"
+          style={{ accentColor: "var(--accent)" }}
+          checked={on}
+          disabled={setSkills.isPending}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-body font-medium">Share skills with connected AI apps</span>
+          <span className="text-detail" style={{ color: "var(--ink-dim)" }}>
+            Allows connected AI apps to load skills that this space&apos;s owners saved.
+          </span>
+        </span>
+      </label>
+      {error && <ErrorLine error={error} />}
+    </section>
+  );
+}
 
 export default function SpaceDetail({
   vault,
@@ -110,6 +150,9 @@ export default function SpaceDetail({
   const [cloneBusy, setCloneBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [cloned, setCloned] = useState(false);
+  const [exportAsking, setExportAsking] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!cloned) return;
@@ -204,6 +247,19 @@ export default function SpaceDetail({
       setError(failure(e, "Could not copy this space. Try a different name."));
     } finally {
       setCloneBusy(false);
+    }
+  }
+
+  async function doExport() {
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      await downloadSpaceMarkdown(vault.id);
+      setExportAsking(false);
+    } catch (e) {
+      setExportError(failure(e, "Could not make the download. Try again.").message);
+    } finally {
+      setExportBusy(false);
     }
   }
 
@@ -497,6 +553,8 @@ export default function SpaceDetail({
 
       <SavedAnswers vaultId={vault.id} vaultName={vault.name} />
 
+      {isOwner && <SkillsAsResourcesSwitch vault={vault} />}
+
       <PeerSharing vault={vault} />
 
       {/* Its own section, beside "Leave or delete" rather than inside it: one heading level. */}
@@ -560,6 +618,26 @@ export default function SpaceDetail({
                 }
               />
             ))}
+
+          {isOwner && (
+            <OptionRow
+              title="Download as markdown"
+              body="Every person and topic in this space as a plain file, in a zip."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportError(null);
+                    setExportAsking(true);
+                  }}
+                  className="btn btn-ghost btn-sm"
+                >
+                  <DownloadSimpleIcon {...ICON} />
+                  Download
+                </button>
+              }
+            />
+          )}
 
           {canLeave && (
             <OptionRow
@@ -639,6 +717,17 @@ export default function SpaceDetail({
             you again.
           </p>
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={exportAsking}
+        title={`Download ${vault.name} as markdown?`}
+        confirmLabel="Download"
+        busy={exportBusy}
+        error={exportError}
+        onCancel={() => setExportAsking(false)}
+        onConfirm={doExport}
+      >
+        <p>The download is plain files. Anyone you give them to can read everything in this space.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={removing !== null}
