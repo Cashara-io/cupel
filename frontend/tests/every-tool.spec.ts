@@ -192,6 +192,15 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   await ok("vault_invite", { vault_id: team.id, email: friend.email });
   expect((await ok("vault_accept_invitation", { vault_id: team.id }, friend.token)).role).toBe("member");
   expect((await ok("vault_remove_member", { vault_id: team.id, email: friend.email })).removed).toBe(true);
+  // added directly: in at once, nothing to accept (#278)
+  await ok("vault_add_member", { vault_id: team.id, email: friend.email });
+  expect((await ok("vault_members", { vault_id: team.id })).results.length).toBe(2);
+  // a tidy-up pass (#276): it opens a run once the space has a health report, and that run can be undone;
+  // until the background job has made the report it opens nothing, and there is no run to undo
+  const dreamt = await ok("dream", { vault_id: team.id });
+  expect(dreamt.status).toMatch(/^(pending|ready)$/);
+  if (dreamt.run_id) expect((await call("dream_undo", { vault_id: team.id, run_id: dreamt.run_id })).isError).toBe(false);
+  else expect((await call("dream_undo", { vault_id: team.id, run_id: "dream_run:none" })).isError).toBe(true);
   await other.dispose();
   for (const v of [team.id, copy.id, both.id]) expect((await ok("vault_delete", { vault_id: v })).deleted).toBe(true);
 

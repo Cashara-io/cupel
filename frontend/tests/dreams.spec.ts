@@ -68,5 +68,5 @@ test("someone who may not undo a tidy-up sees no Undo button, and a failed undo 
   await expect(list.getByText(/no changes/)).toBeVisible();
   await expect(list.getByRole("button", { name: /Undo/ })).toHaveCount(1);
   await list.getByRole("button", { name: /Undo/ }).click();
-  await expect(page.getByRole("alert")).toContainText("already undone");
+  await expect(page.getByRole("region", { name: "Tidy-ups" }).getByRole("alert")).toContainText("already undone");
 });

@@ -23,7 +23,12 @@ async function openPanel(page: Page) {
 
 async function choose(page: Page, label: string) {
   const panel = page.getByTestId("signup-panel");
-  await panel.getByRole("radio", { name: label }).check();
+  // by the radio's value: its accessible name includes the explanation beside it, and "Only people on a list"
+  // has the word "anyone" in its own
+  const value = { Anyone: "open", "Only people on a list": "invite", "No one": "closed" }[label];
+  const radio = panel.locator(`input[type="radio"][value="${value}"]`);
+  if (await radio.isChecked()) return;
+  await radio.check();
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(panel.getByText("Saved.")).toBeVisible();
 }
@@ -66,7 +71,7 @@ test.describe("who can create an account", () => {
     const panel = await openPanel(page);
     test.skip(await page.getByTestId("signup-locked").isVisible(), "SIGNUP_LOCKED pins sign-up on this server");
     try {
-      await panel.getByRole("radio", { name: "Only people on a list" }).check();
+      await panel.locator('input[type="radio"][value="invite"]').check();
       await panel.getByLabel("Email addresses that can sign up").fill("Listed.Person@example.com\nsecond@example.com");
       await panel.getByRole("button", { name: "Save" }).click();
       await expect(panel.getByText("Saved.")).toBeVisible();
@@ -86,7 +91,7 @@ test.describe("who can create an account", () => {
 
       // reload: the choice and the list are still there
       await page.reload();
-      await expect(page.getByTestId("signup-panel").getByRole("radio", { name: "Only people on a list" })).toBeChecked();
+      await expect(page.getByTestId("signup-panel").locator('input[type="radio"][value="invite"]')).toBeChecked();
     } finally {
       await choose(page, "Anyone");
     }
