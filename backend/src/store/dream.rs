@@ -104,8 +104,8 @@ pub const UPDATE_IN_RUN: Stmt = Stmt::at(
     11,
 );
 
-/// How many current facts (raw, not superseded) each of `$ids` has. The only measure of use there is until
-/// the heat issue (#275) lands: `dream::use_scores` is the one place that reads it.
+/// How many current facts (raw, not superseded) each of `$ids` has. Orders the worklist between entities of
+/// equal heat: `dream::use_scores` is the one place that reads it.
 pub const FACT_COUNTS: Stmt = Stmt::new(
     "dream.fact_counts",
     r#"SELECT subject, count() AS n FROM memory WHERE subject IN $ids AND type IN ["world", "experience"] AND status != "superseded" GROUP BY subject"#,

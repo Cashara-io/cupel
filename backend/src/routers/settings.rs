@@ -68,6 +68,10 @@ struct AppSettingsRow {
     #[serde(default)]
     #[surreal(default)]
     owner_name: String,
+    /// NONE on rows from before the field existed (tenant 0049): treated as on.
+    #[serde(default)]
+    #[surreal(default)]
+    personalise_ranking: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
@@ -86,6 +90,8 @@ struct SettingsUpdate {
     chat_model: Option<String>,
     /// The user's own name, used by email extraction so facts about the mailbox owner have a subject ("" = unknown)
     owner_name: Option<String>,
+    /// Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing.
+    personalise_ranking: Option<bool>,
 }
 
 fn app_settings_id(owner: &RecordId) -> RecordId {
@@ -97,6 +103,8 @@ struct SettingsOut {
     embedding_model: String,
     chat_model: String,
     owner_name: String,
+    /// Rank the entities you open, write about and link a little higher in recall, for you only. Default true.
+    personalise_ranking: bool,
     /// Open map of source key to sync interval seconds.
     #[schema(value_type = Object)]
     sync_intervals: Value,
@@ -120,6 +128,7 @@ fn out(row: &AppSettingsRow, server_base_url: &str, model_configured: bool) -> S
         embedding_model: row.embedding_model.clone(),
         chat_model: row.chat_model.clone(),
         owner_name: row.owner_name.clone(),
+        personalise_ranking: row.personalise_ranking.unwrap_or(true),
         sync_intervals: row.sync_intervals.clone(),
         sync_check_connectivity: row.sync_check_connectivity.unwrap_or(true),
         theme: row.theme.clone(),
@@ -174,6 +183,13 @@ async fn update_app_settings(db: &OrgDb, owner: &RecordId, body: &SettingsUpdate
     if body.owner_name.is_some() {
         set_parts.push("owner_name = $owner_name");
     }
+    if body.personalise_ranking.is_some() {
+        if !crate::heat::enabled(db) {
+            // the field arrives with tenant 0049: an org one schema behind has none to write
+            return Err(AppError::bad_request("This setting is available once your workspace has finished upgrading. Try again in a few minutes."));
+        }
+        set_parts.push("personalise_ranking = $personalise_ranking");
+    }
     if body.embedding_model.is_some() {
         set_parts.push("embedding_model = $embedding_model");
     }
@@ -212,6 +228,9 @@ async fn update_app_settings(db: &OrgDb, owner: &RecordId, body: &SettingsUpdate
     }
     if let Some(v) = &body.owner_name {
         q = q.bind(("owner_name", v.trim().to_string()));
+    }
+    if let Some(v) = body.personalise_ranking {
+        q = q.bind(("personalise_ranking", v));
     }
     if let Some(v) = &body.embedding_model {
         q = q.bind(("embedding_model", v.clone()));
@@ -404,6 +423,7 @@ mod tests {
             memory_skill: String::new(),
             chat_model: String::new(),
             owner_name: String::new(),
+            personalise_ranking: None,
         }
     }
 

@@ -115,6 +115,7 @@ pub fn spec() -> utoipa::openapi::OpenApi {
         routers::ontology::Doc::openapi(),
         routers::peers::Doc::openapi(),
         routers::settings::Doc::openapi(),
+        routers::answers::Doc::openapi(),
         routers::sources::Doc::openapi(),
         routers::subject::Doc::openapi(),
         routers::tools::Doc::openapi(),

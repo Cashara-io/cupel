@@ -42,6 +42,7 @@ use crate::error::{AppError, AppResult, ErrorCode};
 use crate::state::{AppState, OrgState};
 
 mod admin;
+mod answers;
 mod code;
 mod docs;
 mod documents;
@@ -142,7 +143,7 @@ pub fn is_read_only(name: &str) -> bool {
 /// Tools that irreversibly remove data or access -- flagged to MCP clients
 /// (`destructiveHint`) so they can ask before running them.
 pub fn is_destructive(name: &str) -> bool {
-    matches!(name, "memory_delete" | "entity_delete" | "entity_merge" | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_set_role" | "vault_transfer_ownership" | "document_delete" | "skill_delete" | "vault_repair")
+    matches!(name, "memory_delete" | "entity_delete" | "entity_merge" | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_set_role" | "vault_transfer_ownership" | "document_delete" | "skill_delete" | "vault_repair" | "answer_delete")
 }
 
 /// What each tool does, for the model choosing between them (chat agent and
@@ -181,6 +182,8 @@ pub fn description(name: &str) -> &'static str {
         "memory_update" => "Edit one memory by id: change its `text`, and/or switch a raw fact between `world` and `experience`. To revise an entity's consolidated belief, `memory_write` with type `observation` instead.",
         "entity_update" => "Edit an entity's `name`, `aliases` (replaces the list) and/or `summary`. With the `run_id` of a `dream` each field it changes is recorded with its previous value and can be undone.",
         "memory_delete" => "Delete one memory by id. Irreversible.",
+        "answer_save" => "Keep an answer with the memories it rests on, so a good answer is not lost when the conversation ends. A saved answer is NOT a memory and never evidence: it is a separate record that `reflect`, supersede and consolidation never read, and `recall` returns it in its own `saved_answers` field, matched on the question text only. Pass the `question` as someone would ask it again, the `answer`, and `memory_ids`: at least one memory (an id as `recall` returns it), every one of them in the space the answer is kept in (your personal space, or `vault_id`). Refused with no citation, or when any cited memory is missing or in another space. When a cited memory is deleted or changes, the answer goes stale and recall stops returning it. Anyone who can write to the space can delete one (`answer_delete`).",
+        "answer_delete" => "Delete one saved answer by id (as `recall`'s `saved_answers` returns it). Irreversible. Any member who can write to the space can delete it.",
         "entity_delete" => "Delete an entity and its memories and relations. Irreversible.",
         "entity_merge" => "Merge a duplicate entity (`loser_id`) into another of the same kind (`winner_id`): memories and relations move to the winner, the loser's name becomes an alias, and the loser is deleted. A merge cannot be undone, so it is never part of a `dream`: call it without `run_id`.",
         "vault_create" => "Create a vault: a separate scope for entities and memories, for whatever the user wants kept apart (a project or service, a client, a team, a homelab, ...). Kind `org` = any non-personal vault. The caller owns it. Every tool's `vault_id` accepts the vault's name, e.g. `vault_id: \"Acme\"`.",
@@ -378,6 +381,7 @@ fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
     documents::register_all(registry);
     records::register_all(registry);
     memory::register_all(registry);
+    answers::register_all(registry);
     entities::register_all(registry);
     code::register_all(registry);
     vaults::register_all(registry);
@@ -805,6 +809,7 @@ mod tests {
             "secret_request", "secret_request_status", "secret_transform", "http_request",
             "ontology_get", "ontology_coverage", "ontology_readiness", "ontology_suggest", "ontology_propose", "entities_neighbourhood", "show_view", "entity_set_property",
             "metric_eval", "scenario_run", "ontology_automap", "document_import_rows", "dream", "dream_undo",
+            "answer_save", "answer_delete",
         ];
         let tools = all_tools();
         for name in expected {

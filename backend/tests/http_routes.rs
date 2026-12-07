@@ -227,3 +227,35 @@ async fn vault_list_marks_only_the_callers_default_personal_space() {
     assert_eq!(out["results"].as_array().unwrap().len(), 1);
     assert_eq!(out["results"][0]["is_default"], false, "{out}");
 }
+
+/// #275: "Rank what I use higher" is read and written through the settings endpoints (default on), and
+/// opening an entity over `GET /api/entities/{id}` is a use of it, while a refused read is not.
+#[tokio::test]
+async fn the_ranking_setting_round_trips_and_the_entity_route_counts_as_opening() {
+    let app = TestApp::new().await;
+    let (status, body) = app.http("GET", "/api/settings", None, true).await;
+    assert_eq!((status, &body["personalise_ranking"]), (StatusCode::OK, &json!(true)), "{body}");
+
+    let written = app.tool("memory_write", json!({"subject_name": "Route Ledger", "subject_kind": "person", "text": "fact"})).await;
+    let id = written["entity"]["id"].as_str().unwrap().to_string();
+    let count = || async {
+        eunomia_backend::heat::test_hooks::settle().await;
+        let v: Vec<serde_json::Value> = app.db().await.test_raw().query("SELECT score FROM entity_heat").await.unwrap().take(0).unwrap();
+        v.iter().map(|r| r["score"].as_f64().unwrap()).sum::<f64>()
+    };
+    let before = count().await;
+    let (status, _) = app.http("GET", &format!("/api/entities/{id}"), None, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!((count().await - before - 1.0).abs() < 0.01, "opened: +1");
+    let (status, _) = app.http("GET", "/api/entities/person:nobody", None, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!((count().await - before - 1.0).abs() < 0.01, "a miss adds nothing");
+
+    let (status, body) = app.http("PATCH", "/api/settings", Some(json!({"personalise_ranking": false})), true).await;
+    assert_eq!((status, &body["personalise_ranking"]), (StatusCode::OK, &json!(false)), "{body}");
+    let (_, body) = app.http("GET", "/api/settings", None, true).await;
+    assert_eq!(body["personalise_ranking"], json!(false));
+    // another setting's patch leaves it alone
+    let (_, body) = app.http("PATCH", "/api/settings", Some(json!({"owner_name": "Ada"})), true).await;
+    assert_eq!(body["personalise_ranking"], json!(false));
+}

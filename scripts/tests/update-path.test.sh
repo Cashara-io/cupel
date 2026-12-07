@@ -73,10 +73,12 @@ VOLATILE="${UPDATE_PATH_VOLATILE:-job job_leader audit_event audit_log tool_usag
 # and link types a vault's owners reviewed; 0034_ontology_properties: typed properties and their values; 0035_ontology_metrics: certified metrics;
 # 0044_audit_chain: access reviews and their decisions; 0045_erasure: data-subject export archives;
 # 0046_fact_dates: the fact-date backfill's per-org marker and its ledger of re-dated facts, empty because
-# the seed cites no record). Where <from-tag> lacks one, the update must add it to
+# the seed cites no record; 0049_entity_heat: per-person heat, which the reads below add to, so it is left out of
+# the exact count comparisons, as HEAT_TABLES, and checked on its own; 0050_saved_answer: saved answers, empty because
+# the seed saves none). Where <from-tag> lacks one, the update must add it to
 # every org database, holding only what the backfill writes (new_rows below). Their counts are checked
 # on their own, so they are left out of the before/after diff.
-NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated space_health dream_run}"
+NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated space_health dream_run entity_heat saved_answer}"
 # Control tables added by control migrations (0009: two-step verification; 0011: erasure records and the
 # per-workspace erasure locks; 0012: organisation invitations; 0016: an organisation's AI settings, the
 # metered usage counters and the operator's price rows). Empty after an update: nothing backfills them, the
@@ -96,6 +98,9 @@ CHAIN_TABLES="${UPDATE_PATH_CHAIN_TABLES:-audit_head audit_checkpoint}"
 # count comparisons (stable, the new-table diffs and the what-if check) and gets its own check instead
 # (space_health_ok): at most one row per space, each naming a space that exists.
 LEADER_TABLES="${UPDATE_PATH_LEADER_TABLES:-space_health}"
+# Per-person heat (tenant 0049): the update-path reads open entities (entities_get), which adds heat between the
+# before and after counts, so its row count is not compared. The "entity heat" check below asserts what must hold.
+HEAT_TABLES="${UPDATE_PATH_HEAT_TABLES:-entity_heat}"
 BUILT_FROM=0
 # A fake GitHub token shape (built here, never a real one) in one fact: the backfill must redact it.
 FAKE_GH="ghp_$(printf 'Ab1Cd2Ef3G%.0s' 1 2 3 4)"
@@ -174,10 +179,10 @@ expected_new() { # expected_new COUNTS-BEFORE : "<db>.<table> <new_rows>" for ea
       for t in $NEW_TABLES; do grep -q "^$db\.$t " "$1" || echo "$db.$t $(new_rows "$db" "$t")"; done
     done
     for t in $NEW_CONTROL_TABLES; do grep -q "^control\.$t " "$1" || echo "control.$t 0"; done
-  } | sort
+  } | no_chain | sort
 }
 added() { awk 'NR == FNR { seen[$1] = 1; next } !($1 in seen)' "$1" "$2" | sort; }   # added BEFORE AFTER : lines of AFTER whose table BEFORE lacks
-no_chain() { awk -v v=" $CHAIN_TABLES $LEADER_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }'; }   # drops the chain tables (the "audit chain" checks cover them)
+no_chain() { awk -v v=" $CHAIN_TABLES $LEADER_TABLES $HEAT_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }'; }   # drops the chain tables (the "audit chain" checks cover them)
 # space_health_ok : in every org database the report table exists, holds between zero and one row per space,
 # and every row names a space that exists. (The leader writes these by itself, so the count is not exact.)
 space_health_ok() {
@@ -654,6 +659,13 @@ expected_new "$W/counts-before.txt" > "$W/new-expected.txt"; added "$W/counts-be
 check "the new tables are exactly the migrations' ($NEW_TABLES), in every org database, holding only the backfill's rows" diff "$W/new-expected.txt" "$W/new-after.txt"
 diff "$W/new-expected.txt" "$W/new-after.txt" | head -20
 check "the health report table ($LEADER_TABLES) exists in every org database, with at most one row per space, each naming a space that exists" space_health_ok
+# Per-person heat (tenant 0049). Its row count is not compared above (the reads add heat), so check what must
+# hold: the table exists in every org database, and every row names an entity that exists and a user who is an
+# active member of the space it is filed in. (The same query runs in tests/heat.rs, which proves it finds orphans.)
+heat_missing() { local d; for d in $(org_dbs); do grep -q "^$d\.entity_heat " "$W/counts-after.txt" || echo "$d"; done; }
+heat_orphans() { local d; for d in $(org_dbs); do echo "SELECT count() FROM entity_heat WHERE entity.id = NONE OR [user, vault] NOT IN (SELECT VALUE [user, vault] FROM vault_member WHERE status = 'active') GROUP ALL;" | sql "$d" | jq -r '.[0].result[0].count // 0'; done | sort -u | tr '\n' ' '; }
+check "entity heat: the table is in every org database" test -z "$(heat_missing)"
+check "entity heat: every row names an existing entity and an active member of its space" test "$(heat_orphans)" = "0 "
 # The audit chain (control 0010). The rows the old release wrote have no ledger: the update chains none of
 # them and deletes none (more may have been written by the old release after the snapshot, the update
 # request itself). What is sealed after the update is one consistent chain per ledger.

@@ -1,0 +1,16 @@
+---
+source: tests/golden_tools.rs
+expression: stable
+---
+{
+  "id": "saved_answer:<id33>",
+  "vault": "vault:<id2>",
+  "question": "What does Priya drink?",
+  "answer": "Priya drinks rooibos.",
+  "cited": [
+    "memory:<id34>"
+  ],
+  "stale": false,
+  "mine": true,
+  "created_at": "<ts>"
+}

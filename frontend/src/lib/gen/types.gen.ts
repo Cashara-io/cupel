@@ -377,6 +377,10 @@ export type AmbiguousTarget = {
     name: string;
 };
 
+export type AnswerList = {
+    results: Array<SavedAnswerOut>;
+};
+
 /**
  * Which kind of event a filter chip asks for.
  */
@@ -3946,6 +3950,32 @@ export type Rule = {
 };
 
 /**
+ * A saved answer as a tool or route returns it.
+ */
+export type SavedAnswerOut = {
+    answer: string;
+    /**
+     * The memories it rests on (their ids). Only ever memories.
+     */
+    cited: Array<string>;
+    created_at: string;
+    id: string;
+    /**
+     * Saved by the caller.
+     */
+    mine: boolean;
+    question: string;
+    /**
+     * A cited memory was deleted or changed since the answer was saved: recall no longer returns it.
+     */
+    stale: boolean;
+    /**
+     * The space it is filed in (its id).
+     */
+    vault: string;
+};
+
+/**
  * Seats in use, in the words the billing service needs.
  */
 export type Seats = {
@@ -4033,6 +4063,10 @@ export type SettingsOut = {
     openai_base_url: string;
     owner_name: string;
     /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only. Default true.
+     */
+    personalise_ranking: boolean;
+    /**
      * Probe for an internet connection before a scheduled sync and skip it quietly while offline.
      * Default true. "Sync now" reports `status: "offline"` instead of failing.
      */
@@ -4068,6 +4102,10 @@ export type SettingsUpdate = {
      * The user's own name, used by email extraction so facts about the mailbox owner have a subject ("" = unknown)
      */
     owner_name?: string | null;
+    /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing.
+     */
+    personalise_ranking?: boolean | null;
     /**
      * Skip scheduled syncs while there is no internet connection (default true).
      */
@@ -5563,6 +5601,57 @@ export type SetServerSecurityResponses = {
 };
 
 export type SetServerSecurityResponse = SetServerSecurityResponses[keyof SetServerSecurityResponses];
+
+export type ListSavedAnswersData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * the space
+         */
+        vault_id: string;
+    };
+    url: '/api/answers';
+};
+
+export type ListSavedAnswersErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ListSavedAnswersError = ListSavedAnswersErrors[keyof ListSavedAnswersErrors];
+
+export type ListSavedAnswersResponses = {
+    200: AnswerList;
+};
+
+export type ListSavedAnswersResponse = ListSavedAnswersResponses[keyof ListSavedAnswersResponses];
+
+export type DeleteSavedAnswerData = {
+    body?: never;
+    path: {
+        answer_id: string;
+    };
+    query?: never;
+    url: '/api/answers/{answer_id}';
+};
+
+export type DeleteSavedAnswerErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type DeleteSavedAnswerError = DeleteSavedAnswerErrors[keyof DeleteSavedAnswerErrors];
+
+export type DeleteSavedAnswerResponses = {
+    200: DeletedBody;
+};
+
+export type DeleteSavedAnswerResponse = DeleteSavedAnswerResponses[keyof DeleteSavedAnswerResponses];
 
 export type ListAuditData = {
     body?: never;

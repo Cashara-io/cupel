@@ -61,6 +61,7 @@ pub enum ErrorCode {
     VaultForbidden,
     VaultNameTaken,
     EntityNotFound,
+    AnswerNotFound,
     MemoryNotFound,
     ChatThreadNotFound,
     ConnectorNotFound,
@@ -149,6 +150,7 @@ impl ErrorCode {
         ErrorCode::VaultForbidden,
         ErrorCode::VaultNameTaken,
         ErrorCode::EntityNotFound,
+        ErrorCode::AnswerNotFound,
         ErrorCode::MemoryNotFound,
         ErrorCode::ChatThreadNotFound,
         ErrorCode::ConnectorNotFound,
@@ -237,6 +239,7 @@ impl ErrorCode {
             ErrorCode::VaultForbidden => "vault.forbidden",
             ErrorCode::VaultNameTaken => "vault.name_taken",
             ErrorCode::EntityNotFound => "entity.not_found",
+            ErrorCode::AnswerNotFound => "answer.not_found",
             ErrorCode::MemoryNotFound => "memory.not_found",
             ErrorCode::ChatThreadNotFound => "chat.thread_not_found",
             ErrorCode::ConnectorNotFound => "connector.not_found",
@@ -311,6 +314,7 @@ impl ErrorCode {
             ErrorCode::AuthNotFound
             | ErrorCode::VaultNotFound
             | ErrorCode::EntityNotFound
+            | ErrorCode::AnswerNotFound
             | ErrorCode::MemoryNotFound
             | ErrorCode::ChatThreadNotFound
             | ErrorCode::ConnectorNotFound
@@ -511,7 +515,7 @@ mod tests {
                 | ErrorCode::OperatorAtCapacity | ErrorCode::OperatorReferenceReused | ErrorCode::OperatorSeatsInUse | ErrorCode::OperatorOwnerClaimed | ErrorCode::OperatorOwnerClaimPending
                 | ErrorCode::AuthResetInvalid | ErrorCode::AuthResetExpired | ErrorCode::EmailUnavailable
                 | ErrorCode::TenantDenied | ErrorCode::TenantNotFound | ErrorCode::TenantSchemaBehind
-                | ErrorCode::TenantProvisioningDisabled | ErrorCode::VaultNotFound | ErrorCode::VaultForbidden | ErrorCode::VaultNameTaken | ErrorCode::EntityNotFound
+                | ErrorCode::TenantProvisioningDisabled | ErrorCode::VaultNotFound | ErrorCode::VaultForbidden | ErrorCode::VaultNameTaken | ErrorCode::EntityNotFound | ErrorCode::AnswerNotFound
                 | ErrorCode::MemoryNotFound | ErrorCode::ChatThreadNotFound | ErrorCode::ConnectorNotFound
                 | ErrorCode::ConnectorNotConnected | ErrorCode::SourceNotFound | ErrorCode::ExtensionNotFound | ErrorCode::ExtensionDisabled | ErrorCode::ExtensionBufferFull | ErrorCode::ToolNotFound
                 | ErrorCode::ResourceNotFound | ErrorCode::DocumentNotFound | ErrorCode::DocumentTooLarge

@@ -97,6 +97,8 @@ pub fn explicit_class(method: &Method, path: &str) -> Option<Class> {
         ["api", "tools"] if read => Public,
         ["api", "tools", _] => Any,
         ["api", "entities", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),
+        // saved answers (#274): a space's list is a read, deleting one needs write access to the space
+        ["api", "answers", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),
         ["api", "documents", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),
         // dreams (#276) are memory work, not vault administration: listing them is a read, undoing one a write
         ["api", "vaults", _, "dreams", ..] => Vault(if read { scopes::MEMORY_READ } else { scopes::MEMORY_WRITE }),

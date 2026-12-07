@@ -30,7 +30,10 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         "ontology_coverage" => &["matched/*/phrase", "needs_metric/*/phrase", "uncovered", "suggestion"],
         "entities_neighbourhood" => &["depth"],
         "reflect" => &["answer"],
-        "docs" | "search" | "get" | "list" | "links" | "recall"
+        // A saved answer is someone's derived text, never evidence (`crate::answers`).
+        "recall" => &["saved_answers", "saved_answers_note"],
+        "answer_save" => &["answer", "cited"],
+        "docs" | "search" | "get" | "list" | "links"
         | "entities_search" | "entities_get" | "entities_graph" | "entity_types"
         | "ontology_get" | "ontology_readiness" | "vault_list" | "vault_members"
         | "vault_invitations" | "vault_get" | "vault_check" | "vault_health" | "document_list"
@@ -66,7 +69,7 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         "vault_join_shared" => &["name"],
         "secret_transform" => &["name", "op", "lineage", "allowed_hosts", "placements", "allowed_tools"],
         "memory_delete" | "entity_delete" | "entity_merge" | "document_delete" | "skill_delete"
-        | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_accept_invitation"
+        | "answer_delete" | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_accept_invitation"
         | "vault_decline_invitation" | "vault_repair" | "vault_peer_sync"
         | "secret_request" | "http_request" => &[],
         _ => return None,

@@ -344,6 +344,12 @@ async fn goldens() {
     let linked = g.app.tool("entity_relate", json!({"from_id": s(&dreamt, "/items/0/entities/0/id"), "to_id": s(&dreamt, "/items/0/entities/1/id"), "label": "works_with", "run_id": run})).await;
     assert!(linked.get("error").is_none(), "{linked}");
     Box::pin(g.snap("dream_undo", "dream_undo", json!({"vault_id": tidy, "run_id": run}))).await;
+    // -- saved answers (#274; last, so their ids change no snapshot above): kept with the fact it cites,
+    // returned by recall in a field of its own --
+    let noted = g.app.tool("memory_write", json!({"subject_name": "Priya", "subject_kind": "person", "text": "Priya drinks rooibos"})).await;
+    let saved = Box::pin(g.snap("answer_save", "answer_save", json!({"question": "What does Priya drink?", "answer": "Priya drinks rooibos.", "memory_ids": [s(&noted, "/memory/id")]}))).await;
+    Box::pin(g.snap("recall__saved_answers", "recall", json!({"query": "what does Priya drink"}))).await;
+    Box::pin(g.snap("answer_delete", "answer_delete", json!({"answer_id": s(&saved, "/id")}))).await;
 
     let registered: BTreeSet<String> = registry::all_tools().keys().map(|k| k.to_string()).collect();
     let missing: Vec<_> = registered.difference(&g.covered).collect();

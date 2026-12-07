@@ -8,6 +8,7 @@ pub mod entities;
 pub mod vaults;
 pub mod peers;
 pub mod settings;
+pub mod answers;
 pub mod access_reviews;
 pub mod admin;
 pub mod audit_chain;

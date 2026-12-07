@@ -149,6 +149,14 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   expect((await ok("recall", { query: "algorithm" })).results.length).toBeGreaterThan(0);
   const reflected = await ok("reflect", { query: "What did Ada publish?" });
   expect(reflected.answer ?? reflected.memories).toBeTruthy();
+  // saved answers: kept with the fact they cite, returned by recall in a field of their own, never a fact
+  const kept = await ok("answer_save", { question: "What did Ada publish?", answer: "The first algorithm, in 1843.", memory_ids: [ada.memory.id] });
+  expect(kept.stale).toBe(false);
+  const withAnswers = await ok("recall", { query: "What did Ada publish?" });
+  expect(withAnswers.saved_answers.map((a: { id: string }) => a.id)).toContain(kept.id);
+  expect(withAnswers.results.every((r: { kind: string }) => r.kind !== "saved_answer")).toBe(true);
+  expect((await call("answer_save", { question: "No citation", answer: "x", memory_ids: [] })).isError).toBe(true);
+  expect((await ok("answer_delete", { answer_id: kept.id })).deleted).toBe(true);
   expect((await ok("memory_delete", { memory_id: babbage.memory.id })).deleted).toBe(true);
   expect((await ok("entity_delete", { entity_id: babbage.entity.id })).deleted).toBe(true);
 

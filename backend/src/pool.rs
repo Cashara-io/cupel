@@ -417,7 +417,13 @@ impl Pool {
             no_org_context("for_org: org not ready");
             return Err(AppError::coded(ErrorCode::TenantNotFound, "This organisation's data store is being set up."));
         }
-        if row.schema_version < crate::migrate::MIN_SUPPORTED_TENANT as i64 {
+        #[cfg(feature = "test-support")]
+        let row = TenantRow { schema_version: test_hooks::served_schema().unwrap_or(row.schema_version), ..row };
+        #[cfg(feature = "test-support")]
+        let skip_floor = test_hooks::served_schema().is_some();
+        #[cfg(not(feature = "test-support"))]
+        let skip_floor = false;
+        if !skip_floor && row.schema_version < crate::migrate::MIN_SUPPORTED_TENANT as i64 {
             return Err(AppError::coded(
                 ErrorCode::TenantSchemaBehind,
                 "This organisation's database is being upgraded. Retry shortly.",
@@ -439,5 +445,25 @@ impl Pool {
     pub async fn test_session(&self, org: OrgId, db: &str, user: &str, pass: &str) -> AppResult<OrgDb> {
         let route = Route { db: db.into(), user: user.into(), pass: pass.into(), schema_version: crate::migrate::LATEST_TENANT as i64 };
         Ok(OrgDb { raw: Arc::new(sessions_for(&self.0.templates[..1], &self.0.ns, &route).await?), org, schema_version: route.schema_version, opened_at: Instant::now(), ai: self.0.ai.clone() })
+    }
+}
+
+/// Test-support builds only.
+#[cfg(feature = "test-support")]
+pub mod test_hooks {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    static SERVED: AtomicI64 = AtomicI64::new(0);
+
+    /// Serves every org as if its tenant schema were `version` (and skips the floor `MIN_SUPPORTED_TENANT`), for a
+    /// test of what the code does on an org behind a migration that is no longer inside the supported range
+    /// (every migration older than the previous one is, once a newer one exists). Process-wide: run the file
+    /// under nextest (a process per test), and evict the org's cached handle after setting it. `None` clears it.
+    pub fn serve_at_schema(version: Option<i64>) {
+        SERVED.store(version.unwrap_or(0), Ordering::SeqCst);
+    }
+
+    pub(super) fn served_schema() -> Option<i64> {
+        Some(SERVED.load(Ordering::SeqCst)).filter(|v| *v != 0)
     }
 }

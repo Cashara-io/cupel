@@ -13,8 +13,8 @@
 //! undone); a run holds at most 50 changes and lives 30 minutes; a user opens at most 6 runs an hour
 //! across all spaces; one open run per user per space (the unique index on `live_key`).
 //!
-//! **Heat.** The worklist is ordered by [`use_scores`], the one place the order is decided. Until the heat
-//! issue (#275) is merged it is the number of current facts an entity has. A call made with a run id
+//! **Heat.** The worklist is ordered by [`use_scores`], the one place the order is decided: the caller's
+//! heat (#275), then the number of current facts an entity has. A call made with a run id
 //! records no heat (the agent's own reads are not use); the spots are marked `run_id present: no heat` in
 //! `tools/registry/entities.rs`.
 
@@ -269,10 +269,14 @@ impl DreamOut {
 }
 
 /// How much `user` uses each of `ids`: the number the worklist is ordered by, highest first, keyed by the
-/// entity id's string. THE place the order is decided. Until the heat issue (#275) is merged it is the
-/// entity's current facts; when it is, replace the body with the caller's heat (the hotter of a pair's two
-/// entities is taken by the caller of this function).
-async fn use_scores(db: &OrgDb, _user: &RecordId, ids: &[RecordId]) -> AppResult<HashMap<String, i64>> {
+/// entity id's string. THE place the order is decided: the caller's decayed heat (#275) first, and the
+/// entity's current facts between entities of equal heat, which is also the whole order when the person
+/// has turned heat off or the org's schema has no heat table. (The hotter of a pair's two entities is
+/// taken by the caller of this function.)
+/// One thousandth of a point of heat outranks any number of facts.
+const HEAT_STEP: i64 = 1_000_000;
+
+async fn use_scores(db: &OrgDb, user: &RecordId, vault: &RecordId, ids: &[RecordId]) -> AppResult<HashMap<String, i64>> {
     #[derive(Deserialize, SurrealValue)]
     struct Count {
         subject: RecordId,
@@ -284,7 +288,19 @@ async fn use_scores(db: &OrgDb, _user: &RecordId, ids: &[RecordId]) -> AppResult
     }
     let counts: Vec<Count> = store::dream::FACT_COUNTS.on(db).bind(("ids", ids.to_vec())).await?.take(0)?;
     for c in counts {
-        scores.insert(c.subject.to_string(), c.n);
+        scores.insert(c.subject.to_string(), c.n.min(HEAT_STEP - 1));
+    }
+    // heat never fails a dream: without it the order is by facts alone
+    match crate::heat::load(db, user, std::slice::from_ref(vault), ids).await {
+        Ok(Some(heat)) => {
+            for (id, h) in heat {
+                if let Some(s) = scores.get_mut(&id) {
+                    *s += (h.max(0.0) * 1000.0).round() as i64 * HEAT_STEP;
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e.message, "dream: reading heat failed; ordering by facts"),
     }
     Ok(scores)
 }
@@ -374,7 +390,7 @@ pub async fn dream(db: &OrgDb, user: &RecordId, vault: &RecordId, focus: Option<
     }
 
     let all_ids: Vec<RecordId> = candidates.iter().flat_map(|c| c.ids.iter()).collect::<HashSet<_>>().into_iter().filter_map(|i| crate::rid::parse(i).ok()).collect();
-    let scores = use_scores(db, user, &all_ids).await?;
+    let scores = use_scores(db, user, vault, &all_ids).await?;
     let items = order(candidates, &scores).into_iter().take(limit).collect::<Vec<_>>();
 
     Ok(DreamOut {

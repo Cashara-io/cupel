@@ -1704,6 +1704,106 @@
         ]
       }
     },
+    "/api/answers": {
+      "get": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "The answers saved in a space",
+        "description": "Newest first, stale ones included. A saved answer is never a fact and never evidence.",
+        "operationId": "listSavedAnswers",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "query",
+            "description": "the space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/answers/{answer_id}": {
+      "delete": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "Delete a saved answer",
+        "operationId": "deleteSavedAnswer",
+        "parameters": [
+          {
+            "name": "answer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -12969,6 +13069,20 @@
           }
         }
       },
+      "AnswerList": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedAnswerOut"
+            }
+          }
+        }
+      },
       "AuditCategory": {
         "type": "string",
         "description": "Which kind of event a filter chip asks for.",
@@ -21225,6 +21339,53 @@
           }
         }
       },
+      "SavedAnswerOut": {
+        "type": "object",
+        "description": "A saved answer as a tool or route returns it.",
+        "required": [
+          "id",
+          "vault",
+          "question",
+          "answer",
+          "cited",
+          "stale",
+          "mine",
+          "created_at"
+        ],
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "cited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The memories it rests on (their ids). Only ever memories."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Saved by the caller."
+          },
+          "question": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "A cited memory was deleted or changed since the answer was saved: recall no longer returns it."
+          },
+          "vault": {
+            "type": "string",
+            "description": "The space it is filed in (its id)."
+          }
+        }
+      },
       "Seats": {
         "type": "object",
         "description": "Seats in use, in the words the billing service needs.",
@@ -21380,6 +21541,7 @@
           "embedding_model",
           "chat_model",
           "owner_name",
+          "personalise_ranking",
           "sync_intervals",
           "sync_check_connectivity",
           "theme",
@@ -21418,6 +21580,10 @@
           },
           "owner_name": {
             "type": "string"
+          },
+          "personalise_ranking": {
+            "type": "boolean",
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only. Default true."
           },
           "sync_check_connectivity": {
             "type": "boolean",
@@ -21480,6 +21646,13 @@
               "null"
             ],
             "description": "The user's own name, used by email extraction so facts about the mailbox owner have a subject (\"\" = unknown)"
+          },
+          "personalise_ranking": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing."
           },
           "sync_check_connectivity": {
             "type": [

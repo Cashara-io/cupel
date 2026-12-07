@@ -114,6 +114,8 @@ struct Ids {
     /// person, organisation, location, repository, file, symbol, then a custom kind (`entity` table)
     entities: Vec<String>,
     memory: String,
+    /// a saved answer (#274) whose question and answer carry the canary
+    answer: String,
     thread: String,
     cache_literal: String,
     /// a record routed to `vault`, by the id its vault's members use
@@ -264,6 +266,9 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
     ids.dream_run = dreamt["run_id"].as_str().unwrap_or_else(|| panic!("{dreamt}")).to_string();
     let linked = call(state, &user, "entity_relate", json!({"from_id": ids.entities[0], "to_id": ids.entities[1], "label": format!("dream {canary}"), "run_id": ids.dream_run})).await;
     assert!(linked.get("error").is_none(), "{linked}");
+    // a saved answer citing it, with the canary in the question and the answer (#274)
+    let saved = Box::pin(call(state, &user, "answer_save", json!({"question": format!("{name} renewal terms {canary}?"), "answer": format!("{name} renews on the 1st {canary}"), "memory_ids": [ids.memory], "vault_id": vault}))).await;
+    ids.answer = saved["id"].as_str().unwrap_or_else(|| panic!("{saved}")).to_string();
 
     // cache_record (+ linked_to), chat, settings, connector, sync_status, embed_cache, pocket_recording: no tool plants them
     let env = |n: &str| -> eunomia_backend::cache::search::Envelope {
@@ -495,6 +500,7 @@ const NO_SECRET_ROWS: &[&str] = &[
     "fact_dates_redated",  // the backfill's ledger: memory and record ids and dates, never content
     "space_health",        // the health report: counters, record ids and counts, never content
     "ai_price",            // the operator's model price table: instance-wide, not per org
+    "entity_heat",         // a user id, an entity id, a space id, a score and a date, never content (tests/heat.rs)
 ];
 
 // ---- the attack -----------------------------------------------------------------------------
@@ -519,6 +525,9 @@ fn attack_value(tool: &str, prop: &str, schema: &Value, victim: &Org) -> Value {
         // auto-mapping the victim's document, as a CSV would be
         ("ontology_automap", "document_id") => json!(victim.ids.document),
         (_, "source_record_id") => json!(victim.ids.cache_literal),
+        // the victim's saved answer, and a save into their space citing their memory
+        ("answer_delete", "answer_id") => json!(victim.ids.answer),
+        ("answer_save", "memory_ids") => json!([victim.ids.memory]),
         ("entities_get", "id") => id(0),
         // the victim's approved property on their person
         ("entity_set_property", "property") => json!("ledger_code"),
@@ -570,6 +579,7 @@ fn path_value(param: &str, victim: &Org) -> String {
         "entity_id" => victim.ids.entities[0].clone(),
         "memory_id" => victim.ids.memory.clone(),
         "run_id" => victim.ids.dream_run.clone(),
+        "answer_id" => victim.ids.answer.clone(),
         "thread_id" => victim.ids.thread.clone(),
         "token_id" => victim.ids.token_id.clone(),
         "id" => victim.ids.extension.clone(),

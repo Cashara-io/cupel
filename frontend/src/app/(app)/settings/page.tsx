@@ -1,6 +1,7 @@
 "use client";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 import { AccessibilitySection } from "./AccessibilitySection";
+import { RecallSection } from "./RecallSection";
 
 import ErrorLine, { failure } from "@/components/ErrorLine";
 import { Suspense, useEffect, useRef } from "react";
@@ -169,6 +170,7 @@ function Settings() {
 
           <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="min-w-0 flex-1 max-w-4xl">
             {tab === "apps" && <ConnectedAppsSection />}
+            {tab === "recall" && <RecallSection settings={settings} />}
             {tab === "accessibility" && <AccessibilitySection />}
             {tab === "tokens" && <TokensSection />}
             {tab === "sessions" && <SessionsSection />}

@@ -16,6 +16,7 @@ import PeerSharing from "@/components/PeerSharing";
 import DreamSection from "./DreamSection";
 import HealthSection from "./HealthSection";
 import OntologySection from "./OntologySection";
+import SavedAnswers from "./SavedAnswers";
 import type { Vault, VaultRole } from "@/lib/types";
 import { useMe } from "@/lib/queries/auth";
 import {
@@ -493,6 +494,8 @@ export default function SpaceDetail({
       <HealthSection vault={vault} />
 
       <DreamSection vault={vault} />
+
+      <SavedAnswers vaultId={vault.id} vaultName={vault.name} />
 
       <PeerSharing vault={vault} />
 

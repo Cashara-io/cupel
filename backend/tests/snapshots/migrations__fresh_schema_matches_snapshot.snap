@@ -555,6 +555,47 @@ expression: info(&db).await
       "kind": {
         "kind": "NORMAL"
       },
+      "name": "entity_heat",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "entity"
+          ],
+          "index": "",
+          "name": "entity_heat_entity_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "user",
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_user_vault_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_vault_idx",
+          "table": "entity_heat"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
       "name": "entity_property",
       "permissions": {
         "create": false,
@@ -1471,6 +1512,55 @@ expression: info(&db).await
           "index": "UNIQUE",
           "name": "repository_vault_name_unique",
           "table": "repository"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
+      "name": "saved_answer",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "author"
+          ],
+          "index": "",
+          "name": "saved_answer_author_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "cited.*"
+          ],
+          "index": "",
+          "name": "saved_answer_cited_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "question"
+          ],
+          "index": "FULLTEXT ANALYZER cache_text_analyzer BM25(1.2,0.75)",
+          "name": "saved_answer_question_fts",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "vault",
+            "created_at"
+          ],
+          "index": "",
+          "name": "saved_answer_vault_idx",
+          "table": "saved_answer"
         }
       ]
     },
