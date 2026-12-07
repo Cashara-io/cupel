@@ -143,7 +143,7 @@ pub async fn reflect(
             Err(crate::ai::Refusal::NotConfigured) => recall_only(query, &items, None, &incomplete),
             // a refusal is not a failure: the agent gets the recalled memories and is told why there is no synthesis
             Err(refused) => recall_only(query, &items, Some(&refused.into_error().message), &incomplete),
-            Ok(grant) => match in_time(synthesize(query, &items, &grant, &incomplete)).await {
+            Ok(grant) => match in_time(Box::pin(synthesize(query, &items, &grant, &incomplete))).await {
                 None => recall_only(query, &items, Some(NO_TIME_NOTE), &incomplete),
                 Some(Ok(v)) => v,
                 Some(Err(e)) => {
