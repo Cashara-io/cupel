@@ -57,6 +57,8 @@ pub const MIGRATIONS: &[(u32, &str, &str)] = &[
     (44, "audit_chain", include_str!("../migrations/tenant/0044_audit_chain.surql")),
     (45, "erasure", include_str!("../migrations/tenant/0045_erasure.surql")),
     (46, "fact_dates", include_str!("../migrations/tenant/0046_fact_dates.surql")),
+    // 47 to 51 belong to branches that merge with this one
+    (52, "vault_member_source", include_str!("../migrations/tenant/0052_vault_member_source.surql")),
 ];
 
 /// The tenant schema version this code writes. An org database is current at this version.

@@ -1,0 +1,8 @@
+---
+source: tests/golden_tools.rs
+expression: stable
+---
+{
+  "email": "bob@example.com",
+  "role": "member"
+}

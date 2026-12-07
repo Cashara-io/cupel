@@ -23,6 +23,7 @@ pub fn router() -> Router<AppState> {
         .route("/vaults/{vault_id}", patch(rename_vault).delete(delete_vault))
         .route("/vaults/{vault_id}/clone", post(clone_vault))
         .route("/vaults/{vault_id}/members", get(list_members).post(invite_member))
+        .route("/vaults/{vault_id}/direct-members", post(add_member))
         .route("/vaults/{vault_id}/members/{email}", axum::routing::delete(remove_member))
         .route("/vaults/{vault_id}/members/{email}/role", axum::routing::put(set_member_role))
         .route("/vaults/{vault_id}/transfer", post(transfer_ownership))
@@ -281,6 +282,29 @@ async fn invite_member(
 }
 
 #[utoipa::path(
+    operation_id = "addMemberDirectly",
+    post,
+    path = "/api/vaults/{vault_id}/direct-members",
+    tag = "vaults",
+    summary = "Add someone to a shared space without an invitation",
+    description = "Makes an existing account of the same organisation an active member of a shared space at once: no invitation to accept. Allowed to an owner of the space, and to an owner or admin of the organisation (who may add `member`s only, and not themselves). Refused for a personal space, a suspended account, someone who already has a membership or invitation, and an account outside the caller's organisation. Needs the `vaults:admin` scope. Audited as `vault.add_member`.",
+    params(("vault_id" = String, Path)),
+    request_body = InviteRequest,
+    responses((status = 200, body = service::MemberOut), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn add_member(
+    State(state): State<AppState>,
+    user: User,
+    Path(vault_id): Path<String>,
+    Json(body): Json<InviteRequest>,
+) -> AppResult<Json<service::MemberOut>> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    Ok(Json(service::add_member(&state.db, &state.control, &user, &rid, &body.email, &body.role).await?))
+}
+
+#[utoipa::path(
     operation_id = "removeMember",
     delete,
     path = "/api/vaults/{vault_id}/members/{email}",
@@ -501,6 +525,7 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     clone_vault,
     list_members,
     invite_member,
+    add_member,
     remove_member,
     set_member_role,
     transfer_ownership,

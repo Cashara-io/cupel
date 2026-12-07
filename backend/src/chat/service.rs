@@ -1033,6 +1033,7 @@ mod tests {
             "vault_remove_member",
             "vault_leave",
             "vault_invite",
+            "vault_add_member",
             "vault_set_role",
             "vault_transfer_ownership",
             "vault_accept_invitation",

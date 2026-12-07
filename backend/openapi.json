@@ -10508,6 +10508,66 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/direct-members": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Add someone to a shared space without an invitation",
+        "description": "Makes an existing account of the same organisation an active member of a shared space at once: no invitation to accept. Allowed to an owner of the space, and to an owner or admin of the organisation (who may add `member`s only, and not themselves). Refused for a personal space, a suspended account, someone who already has a membership or invitation, and an account outside the caller's organisation. Needs the `vaults:admin` scope. Audited as `vault.add_member`.",
+        "operationId": "addMemberDirectly",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/integrity": {
       "get": {
         "tags": [

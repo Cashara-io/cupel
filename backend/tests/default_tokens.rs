@@ -472,6 +472,7 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
             ("vault_rename", json!({"name":"Renamed bound"}), None),
             ("vault_share_code", json!({}), None),
             ("vault_invite", json!({"email":app.user.email}), Some("already a member")),
+            ("vault_add_member", json!({"email":app.user.email}), Some("already a member")),
             ("vault_remove_member", json!({"email":app.user.email}), Some("last owner")),
             ("vault_set_role", json!({"email":app.user.email,"role":"owner"}), None),
             ("vault_transfer_ownership", json!({"email":app.user.email}), Some("already own")),

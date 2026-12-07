@@ -241,6 +241,9 @@ async fn seeded_success_contract_covers_every_registered_tool() {
     let guest = common::register(&app.state, "guest@example.com").await;
     receipt(&app, "vault_invite", json!({"vault_id":space,"email":guest.email,"role":"member"}), "/role", json!("<echo-only>")).await;
     covered.insert("vault_invite");
+    let direct = common::register(&app.state, "direct@example.com").await;
+    receipt(&app, "vault_add_member", json!({"vault_id":space,"email":direct.email,"role":"member"}), "/role", json!("<echo-only>")).await;
+    covered.insert("vault_add_member");
     let guest_app = TestApp { user:guest.clone(), state:app.state.clone(), token:app.token.clone(), router:app.router.clone() };
     receipt(&guest_app, "vault_invitations", json!({}), "/results/0/role", json!("member")).await;
     covered.insert("vault_invitations");

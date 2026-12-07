@@ -210,6 +210,9 @@ async fn goldens() {
     let v2 = g.snap("vault_create__second", "vault_create", json!({"name": "Other", "kind": "org"})).await;
     g.snap("vault_merge", "vault_merge", json!({"vault_id_a": team, "vault_id_b": s(&v2, "/id"), "name": "Merged"})).await;
     g.snap("vault_remove_member", "vault_remove_member", json!({"vault_id": team, "email": bob.email})).await;
+    // directly added, then taken out again so the snapshots after it see the space as before
+    g.snap("vault_add_member", "vault_add_member", json!({"vault_id": team, "email": bob.email})).await;
+    g.app.tool("vault_remove_member", json!({"vault_id": team, "email": bob.email})).await;
     g.snap("vault_leave", "vault_leave", json!({"vault_id": team})).await;
     g.snap("vault_delete", "vault_delete", json!({"vault_id": s(&clone, "/id")})).await;
 

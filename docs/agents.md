@@ -250,7 +250,7 @@ No. The connected agent is the model.
 | `code_entity_upsert` / `code_relate` | Map repositories, files, symbols and their relations (code only; business links use `entity_relate`) |
 | `consolidate_observations` | Fold new facts into each entity's belief |
 | `vault_list` / `vault_create` / `vault_clone` / `vault_merge` | Manage vaults (separate scopes for projects, clients, teams, …); merge two into a new one. Any tool's `vault_id` also accepts a vault's name |
-| `vault_invite` / `vault_members` / `vault_remove_member` / `vault_leave` / `vault_rename` / `vault_delete` | Sharing |
+| `vault_invite` / `vault_add_member` / `vault_members` / `vault_remove_member` / `vault_leave` / `vault_rename` / `vault_delete` | Sharing |
 | `vault_get` | One vault: role, kind, created_at, member count |
 | `vault_invitations` / `vault_accept_invitation` / `vault_decline_invitation` | See and answer invitations addressed to you |
 | `vault_set_role` / `vault_transfer_ownership` | Promote or demote a member; hand a vault to another member (owner only, last-owner guard) |
@@ -660,7 +660,7 @@ Every tool that changes a vault has a matching action in the web app, except whe
 | Tool | In the web app |
 |---|---|
 | `vault_create` / `vault_rename` / `vault_delete` / `vault_clone` / `vault_merge` | Memory spaces page |
-| `vault_invite` / `vault_remove_member` / `vault_set_role` / `vault_leave` | Memory spaces page, a space's panel |
+| `vault_invite` / `vault_add_member` / `vault_remove_member` / `vault_set_role` / `vault_leave` | Memory spaces page, a space's panel |
 | `vault_transfer_ownership` | A space's panel: **Hand over this space** (owners), or the hand-over icon on a member |
 | `vault_invitations` / `vault_accept_invitation` / `vault_decline_invitation` | Memory spaces page: **Join**, or the decline button next to it |
 | `memory_write` / `memory_update` / `memory_delete` | People & topics: a person or topic's panel (**Add memory**, the pencil to edit, the cross to delete) |

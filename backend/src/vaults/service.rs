@@ -627,6 +627,118 @@ async fn invite_member_inner(
     Ok(InviteOut { vault_id: vault_id.to_string(), user_email: email.to_string(), role: member.role })
 }
 
+/// A hand change to a membership makes it the person's own: a group rule (`OIDC_SPACE_GROUPS`) never removes it
+/// afterwards. Skipped on an organisation database one schema behind, which has no `source` to clear (it has
+/// no group memberships either). A failure is logged, not raised: the role change itself already happened, and
+/// the group rule also refuses to remove anything that is not a plain member.
+async fn clear_group_mark(db: &OrgDb, membership: &RecordId) {
+    if db.schema_version() < crate::oidc_groups::SPACES_SCHEMA_VERSION {
+        return;
+    }
+    if let Err(e) = store::vaults::CLEAR_SOURCE.on(db).bind(("id", membership.clone())).await.and_then(|r| r.check()) {
+        tracing::warn!(error = %e, "could not clear the group mark of a membership after a role change");
+    }
+}
+
+/// Add an existing account of this organisation to a shared space as an **active** member, with no invitation
+/// to accept (#278). Allowed to an active owner of the space, and to an owner or admin of the organisation
+/// (an instance admin in their own). It passes every check an invitation and its acceptance pass (same
+/// organisation, no existing membership or invitation, the token's scope and vault restriction), and more:
+/// - only a shared space: a personal one is private to its person, and to anyone who is not already inside
+///   it a personal space reads as "no such space";
+/// - never a suspended account, and never yourself when you are not already an owner (an admin cannot put
+///   themselves into a space they were not given);
+/// - an admin who is not an owner of the space can add `member`s only: owners come from owners.
+///
+/// No seat is used: the account already holds one in this organisation.
+pub async fn add_member(
+    db: &OrgDb,
+    control: &ControlDb,
+    user: &crate::models_user::User,
+    vault_id: &RecordId,
+    email: &str,
+    role: &str,
+) -> AppResult<MemberOut> {
+    let res = add_member_inner(db, control, user, vault_id, email, role).await;
+    audit_vault(control, &user.id, "vault.add_member", &vault_id.to_string(), Some(email), Some(role), &res).await;
+    res
+}
+
+async fn add_member_inner(
+    db: &OrgDb,
+    control: &ControlDb,
+    user: &crate::models_user::User,
+    vault_id: &RecordId,
+    email: &str,
+    role: &str,
+) -> AppResult<MemberOut> {
+    authz::check_vault(vault_id)?;
+    authz::require_scope(crate::scopes::VAULTS_ADMIN)?;
+    if role != "owner" && role != "member" {
+        return Err(AppError::bad_request("role must be 'owner' or 'member'"));
+    }
+    let owner = authz::role_of(db, &user.id, vault_id).await? == Some(authz::Role::Owner);
+    if !owner && crate::org_admin::may_administer_members(control, user).await.is_err() {
+        return Err(AppError::coded(ErrorCode::VaultForbidden, format!("not an owner of vault {}", vault_id.to_string())));
+    }
+    #[derive(Deserialize, SurrealValue)]
+    struct KindRow {
+        #[serde(default)]
+        #[surreal(default)]
+        kind: String,
+    }
+    let kind: Option<KindRow> = store::vaults::VAULT_KIND.on(db).bind(("vault", vault_id.clone())).await?.take(0)?;
+    let kind = kind.ok_or_else(|| AppError::coded(ErrorCode::VaultNotFound, "no such space"))?.kind;
+    if kind != "org" {
+        // an owner of their own personal space is told why; an admin who is only an admin learns nothing about it
+        return Err(if owner {
+            AppError::bad_request("people can only be added directly to a shared space: a personal space is private to its person")
+        } else {
+            AppError::coded(ErrorCode::VaultNotFound, "no such space")
+        });
+    }
+    if !owner && role == "owner" {
+        return Err(AppError::coded(ErrorCode::VaultForbidden, "only an owner of the space can make someone an owner of it"));
+    }
+
+    let target = user_in_org(db, control, email)
+        .await?
+        .ok_or_else(|| AppError::bad_request(format!("no user with email '{email}'")))?;
+    if crate::models_user::is_suspended(control, &target).await? {
+        return Err(AppError::bad_request(format!("{email} is suspended, so they can't be added to a space")));
+    }
+    if !owner && target == user.id {
+        return Err(AppError::coded(ErrorCode::VaultForbidden, "an admin can't add themselves to a space: ask one of its owners"));
+    }
+    if let Some(m) = membership_any_status(db, vault_id, &target).await? {
+        return Err(AppError::bad_request(if m.status == "active" {
+            format!("{email} is already a member of this space")
+        } else {
+            format!("{email} already has a pending invite to this space")
+        }));
+    }
+
+    let mut res = store::vaults::ADD_ACTIVE
+        .on(db)
+        .bind(("vault", vault_id.clone()))
+        .bind(("user", target))
+        .bind(("role", role.to_string()))
+        .await?
+        .check()
+        .map_err(|e| {
+            // lost the race against a concurrent add or invite of the same person
+            if e.to_string().contains("already contains") {
+                AppError::bad_request(format!("{email} is already a member of this space"))
+            } else {
+                e.into()
+            }
+        })?;
+    let rows: Vec<MembershipRow> = res.take(0)?;
+    let member = rows.into_iter().next().ok_or_else(|| AppError::internal("vault_member insert returned no row"))?;
+    crate::changes::announce(db, vault_id, crate::changes::VAULT_INVITATION_ACCEPTED, &[]).await;
+    Ok(MemberOut { email: crate::models_user::normalize_email(email), role: member.role })
+}
+
 pub async fn list_members(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId) -> AppResult<Vec<MemberOut>> {
     authz::authorize(db, user_id, Action::ListMembers, vault_id).await?;
     #[derive(Deserialize, SurrealValue)]
@@ -865,6 +977,7 @@ async fn set_member_role_inner(db: &OrgDb, control: &ControlDb, user_id: &Record
     .map_err(|e| {
         if e.to_string().contains("last_owner") { AppError::bad_request("cannot demote the last owner") } else { e.into() }
     })?;
+    clear_group_mark(db, &m.id).await;
     crate::changes::announce(db, vault_id, crate::changes::VAULT_ROLE_CHANGED, &[]).await;
     Ok(MemberOut { email: crate::models_user::normalize_email(email), role: role.to_string() })
 }
@@ -899,6 +1012,7 @@ async fn transfer_ownership_inner(db: &OrgDb, control: &ControlDb, user_id: &Rec
         .check()
     })
     .await?;
+    clear_group_mark(db, &target.id).await;
     crate::changes::announce(db, vault_id, crate::changes::VAULT_OWNERSHIP_TRANSFERRED, &[]).await;
     Ok(MemberOut { email: crate::models_user::normalize_email(email), role: "owner".to_string() })
 }

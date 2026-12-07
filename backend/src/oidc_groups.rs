@@ -18,6 +18,18 @@
 //! nothing; one whose claim is simply absent means "in no groups", which is how providers say it.
 //! Every change is audited like a manual one (`admin.grant`, `admin.revoke`), by `system` actor `oidc-admin-groups`,
 //! naming the group.
+//!
+//! **Shared spaces (`OIDC_SPACE_GROUPS`).** On every sign-in of a linked account, a person in a listed group
+//! becomes an active `member` of every shared space (`vault.kind = "org"`) of their own organisation they are
+//! not already part of; a person in none of the listed groups loses the memberships a group gave them. A
+//! membership a group gave is marked `vault_member.source = "group"` (tenant migration 0052), and that mark is
+//! the only thing a group rule ever removes: invitations, direct adds and spaces you created are never touched,
+//! never downgraded, and a pending invitation is left for the person to answer. A hand promotion to owner
+//! clears the mark. Personal spaces are never included. A space created after someone's last sign-in reaches
+//! them at their next sign-in (nothing stores who is in which group, so there is nothing to apply it from at
+//! creation). Removing a person from one space by hand lasts until their next sign-in while the group still
+//! holds them: to keep someone out, take them out of the group. Audited as `vault.group_add` and
+//! `vault.group_remove`, by `system` actor `oidc-space-groups`, naming the group.
 
 use serde::Deserialize;
 use surrealdb::types::{Datetime, SurrealValue};
@@ -34,6 +46,15 @@ use crate::store;
 pub fn actor() -> Actor {
     Actor { kind: "system", id: "oidc-admin-groups".into() }
 }
+
+/// The actor the ledger names for what a space group rule did.
+pub fn space_actor() -> Actor {
+    Actor { kind: "system", id: "oidc-space-groups".into() }
+}
+
+/// The tenant schema that has `vault_member.source`. An organisation one schema behind has no group memberships
+/// and gets none until its migration runs.
+pub const SPACES_SCHEMA_VERSION: i64 = 52;
 
 /// What the sync does to one account's admin flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +118,11 @@ pub async fn apply(state: &AppState, cfg: &OidcConfig, user: &User, groups: &Gro
         && let Err(e) = sync_admin(state, cfg, user, known).await
     {
         tracing::warn!(error = %e.message, "OIDC admin group sync failed; the admin flag was left as it was");
+    }
+    if !cfg.space_groups.is_empty()
+        && let Err(e) = sync_spaces(state, cfg, user, known).await
+    {
+        tracing::warn!(error = %e.message, "OIDC space group sync failed; the person's spaces were left as they were");
     }
 }
 
@@ -169,6 +195,79 @@ async fn sync_admin(state: &AppState, cfg: &OidcConfig, user: &User, groups: &[S
     Ok(())
 }
 
+
+#[derive(Debug, Deserialize, SurrealValue)]
+struct MembershipState {
+    id: surrealdb::types::RecordId,
+    vault: surrealdb::types::RecordId,
+    #[serde(default)]
+    #[surreal(default)]
+    #[allow(dead_code)]
+    role: String,
+    #[serde(default)]
+    #[surreal(default)]
+    #[allow(dead_code)]
+    status: String,
+    #[serde(default)]
+    #[surreal(default)]
+    source: Option<String>,
+}
+
+/// What one sign-in does to the person's group memberships: `(vaults to add, memberships to drop)`.
+/// Pure so every case is a unit test. `shared` is every shared space of the organisation; `held` what the person
+/// already has (any status).
+fn space_plan<'a>(in_group: bool, shared: &'a [surrealdb::types::RecordId], held: &'a [MembershipState]) -> (Vec<&'a surrealdb::types::RecordId>, Vec<&'a MembershipState>) {
+    if in_group {
+        // only what the person has no membership of at all (not even a pending invitation) is added
+        let add = shared.iter().filter(|v| !held.iter().any(|m| &m.vault == *v)).collect();
+        (add, Vec::new())
+    } else {
+        // only what a group gave: a hand, invitation or creator membership has no mark
+        (Vec::new(), held.iter().filter(|m| m.source.as_deref() == Some("group")).collect())
+    }
+}
+
+async fn sync_spaces(state: &AppState, cfg: &OidcConfig, user: &User, groups: &[String]) -> crate::error::AppResult<()> {
+    if crate::models_user::is_suspended(&state.control, &user.id).await? {
+        return Ok(());
+    }
+    let org = state.org(&user.org).await?;
+    let db = &org.db;
+    if db.schema_version() < SPACES_SCHEMA_VERSION {
+        tracing::info!("this organisation's database has not applied the shared-space group migration yet: space groups skipped for this sign-in");
+        return Ok(());
+    }
+    let hit = matched(&cfg.space_groups, groups);
+    let shared: Vec<surrealdb::types::RecordId> = store::vaults::SHARED_SPACE_IDS.on(db).await?.take(0)?;
+    let held: Vec<MembershipState> = store::vaults::MEMBERSHIPS_OF.on(db).bind(("user", user.id.clone())).await?.take(0)?;
+    let (add, drop) = space_plan(!hit.is_empty(), &shared, &held);
+    let group = hit.join(", ");
+    let rec = |action: &'static str, space: &surrealdb::types::RecordId, detail: String| {
+        let target = space.to_string();
+        async move { audit::record(&state.control, Event { user: Some(&user.id), actor: &space_actor(), action, target: &target, outcome: "ok", detail: &detail }).await }
+    };
+    for space in add {
+        // the unique (vault, user) index settles a race with another sign-in or an invitation: the loser changes nothing
+        let created = store::vaults::ADD_FROM_GROUP.on(db).bind(("vault", space.clone())).bind(("user", user.id.clone())).await.and_then(|r| r.check());
+        match created {
+            Ok(_) => {
+                crate::changes::announce(db, space, crate::changes::VAULT_INVITATION_ACCEPTED, &[]).await;
+                rec("vault.group_add", space, format!("email={} role=member group={group}", crate::models_user::normalize_email(&user.email))).await;
+            }
+            Err(e) if e.to_string().contains("already contains") => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    for m in drop {
+        let gone: Vec<serde_json::Value> = store::vaults::REMOVE_FROM_GROUP.on(db).bind(("id", m.id.clone())).await?.take(0)?;
+        if !gone.is_empty() {
+            crate::changes::announce(db, &m.vault, crate::changes::VAULT_MEMBER_REMOVED, std::slice::from_ref(&user.id)).await;
+            rec("vault.group_remove", &m.vault, format!("email={}", crate::models_user::normalize_email(&user.email))).await;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +287,26 @@ mod tests {
         assert_eq!(decide(false, Some(true), Some("hand")), Nothing, "a hand-set flag is never touched");
         assert_eq!(decide(false, Some(true), None), Nothing, "an old hand-set flag is never touched");
         assert_eq!(decide(false, None, None), Nothing);
+    }
+
+    fn held(vault: &str, source: Option<&str>) -> MembershipState {
+        MembershipState { id: crate::rid::parse(&format!("vault_member:{vault}")).unwrap(), vault: crate::rid::parse(&format!("vault:{vault}")).unwrap(), role: "member".into(), status: "active".into(), source: source.map(String::from) }
+    }
+
+    #[test]
+    fn a_group_adds_what_is_missing_and_removes_only_what_it_gave() {
+        let shared: Vec<_> = ["a", "b", "c"].iter().map(|v| crate::rid::parse(&format!("vault:{v}")).unwrap()).collect();
+        let have = vec![held("a", None), held("b", Some("group")), held("z", Some("group")), held("y", None)];
+        // in a group: the one shared space with no membership is added; nothing is removed
+        let (add, drop) = space_plan(true, &shared, &have);
+        assert_eq!((add.iter().map(|v| v.to_string()).collect::<Vec<_>>(), drop.len()), (vec!["vault:c".to_string()], 0));
+        // out of every group: exactly the group-marked memberships go (even one in a space that is no longer shared); the rest stay
+        let (add, drop) = space_plan(false, &shared, &have);
+        assert!(add.is_empty());
+        assert_eq!(drop.iter().map(|m| m.vault.to_string()).collect::<Vec<_>>(), vec!["vault:b", "vault:z"]);
+        // a person with nothing and no group changes nothing
+        let (add, drop) = space_plan(false, &shared, &[]);
+        assert!(add.is_empty() && drop.is_empty());
     }
 
     #[test]

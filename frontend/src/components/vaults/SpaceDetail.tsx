@@ -15,7 +15,9 @@ import TransferOwnershipPanel from "@/components/live/TransferOwnershipPanel";
 import PeerSharing from "@/components/PeerSharing";
 import OntologySection from "./OntologySection";
 import type { Vault, VaultRole } from "@/lib/types";
+import { useMe } from "@/lib/queries/auth";
 import {
+  useAddMemberDirectly,
   useCloneVault,
   useDeleteVault,
   useInviteMember,
@@ -38,6 +40,17 @@ function inviteProblem(e: unknown): string {
   if (/is already a member/i.test(text)) return "They're already in this space.";
   if (/already has a pending invite|already a member or has a pending invite/i.test(text)) return "They already have an invitation waiting.";
   return "Could not send that invite. Check the address and try again.";
+}
+
+/** Adding someone straight in that failed, in plain words with what to do next. */
+function addProblem(e: unknown): string {
+  const text = e instanceof Error ? e.message : "";
+  if (/no user with email/i.test(text)) return "No one with this email has an account here yet. Ask them to sign up first, then add them.";
+  if (/is suspended/i.test(text)) return "That account is suspended, so it can't be added.";
+  if (/is already a member/i.test(text)) return "They're already in this space.";
+  if (/pending invite/i.test(text)) return "They already have an invitation waiting. Revoke it under Pending, then add them.";
+  if (/only an owner|can't add themselves|not an owner/i.test(text)) return "You can't add that person here. An admin can add members, but not owners and not themselves.";
+  return "Could not add them. Check the address and try again.";
 }
 
 /** A destructive action that stays quiet at rest and turns red on hover or focus; its confirm says the rest. */
@@ -68,6 +81,8 @@ export default function SpaceDetail({
   const pending = pendingQuery.data ?? [];
   const counts = useVaultCounts(vault.id).data;
   const inviteMember = useInviteMember();
+  const addMember = useAddMemberDirectly();
+  const isAdmin = Boolean(useMe().data?.is_admin);
   const removeMember = useRemoveMember();
   const changeRole = useSetMemberRole();
   const deleteVault = useDeleteVault();
@@ -126,6 +141,26 @@ export default function SpaceDetail({
       setTouched(false);
     } catch (e) {
       setInviteError(inviteProblem(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Owners and organisation admins only (the server checks): the person is a member at once, with nothing to accept. */
+  async function addDirectly() {
+    setTouched(true);
+    if (!trimmed || !EMAIL_RE.test(trimmed)) return;
+    setBusy(true);
+    setInviteError(null);
+    setSent(null);
+    try {
+      // an admin who isn't an owner of the space can only add members
+      await addMember.mutateAsync({ id: vault.id, email: trimmed, role: isOwner ? role : "member" });
+      setSent(`Added. ${trimmed} is in this space now and can see it straight away.`);
+      setEmail("");
+      setTouched(false);
+    } catch (e) {
+      setInviteError(addProblem(e));
     } finally {
       setBusy(false);
     }
@@ -191,7 +226,7 @@ export default function SpaceDetail({
       : (sent ??
         (role === "owner"
           ? "Owners can invite and remove people, rename the space and delete it."
-          : "Members can read and add memories. Nothing is shared until they accept."));
+          : "Members can read and add memories. Nothing is shared until they accept. \"Add directly\" skips the invitation."));
 
   return (
     <article className="ledger flex flex-col min-w-0" aria-label={`${vault.name} details`}>
@@ -379,6 +414,18 @@ export default function SpaceDetail({
                   {busy || sent ? <SyncMark status={busy ? "running" : "done"} /> : <UserPlusIcon {...ICON} />}
                   {busy ? "Sending…" : "Send invite"}
                 </button>
+                <Tooltip label="Skip the invitation: they're in this space straight away">
+                  <button
+                    type="button"
+                    disabled={busy || !trimmed}
+                    onClick={addDirectly}
+                    aria-label="Add someone directly"
+                    data-testid="add-directly"
+                    className="btn btn-ghost shrink-0"
+                  >
+                    Add directly
+                  </button>
+                </Tooltip>
               </div>
               <p
                 id={`invite-help-${vault.id}`}
@@ -387,6 +434,51 @@ export default function SpaceDetail({
                 style={{ color: problem ? "var(--critical)" : "var(--ink-dim)" }}
               >
                 {helpText}
+              </p>
+            </form>
+          )}
+          {!isOwner && isAdmin && (
+            <form
+              className="flex flex-col gap-1.5 pt-2"
+              data-testid="admin-add-directly"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addDirectly();
+              }}
+              noValidate
+            >
+              <label htmlFor={`direct-${vault.id}`} className="text-[14px] font-medium">
+                Add someone directly
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id={`direct-${vault.id}`}
+                  type="email"
+                  className="field h-10 px-3 text-[14px] flex-1 min-w-[200px]"
+                  placeholder="person@example.com"
+                  value={email}
+                  aria-invalid={!!problem || undefined}
+                  aria-describedby={`direct-help-${vault.id}`}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setSent(null);
+                    setInviteError(null);
+                  }}
+                  onBlur={() => setTouched(true)}
+                  style={problem ? { borderColor: "var(--critical)" } : undefined}
+                />
+                <button type="submit" disabled={busy || !trimmed} className="btn shrink-0">
+                  {busy || sent ? <SyncMark status={busy ? "running" : "done"} /> : <UserPlusIcon {...ICON} />}
+                  {busy ? "Adding…" : "Add directly"}
+                </button>
+              </div>
+              <p
+                id={`direct-help-${vault.id}`}
+                role={inviteError ? "alert" : sent ? "status" : undefined}
+                className="text-[13px]"
+                style={{ color: problem ? "var(--critical)" : "var(--ink-dim)" }}
+              >
+                {problem ?? sent ?? "As an admin you can add people as members, with no invitation to accept. Only an owner of the space can make someone an owner."}
               </p>
             </form>
           )}

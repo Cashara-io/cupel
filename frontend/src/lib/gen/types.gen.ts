@@ -9874,6 +9874,30 @@ export type CloneVaultResponses = {
 
 export type CloneVaultResponse = CloneVaultResponses[keyof CloneVaultResponses];
 
+export type AddMemberDirectlyData = {
+    body: InviteRequest;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/direct-members';
+};
+
+export type AddMemberDirectlyErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type AddMemberDirectlyError = AddMemberDirectlyErrors[keyof AddMemberDirectlyErrors];
+
+export type AddMemberDirectlyResponses = {
+    200: MemberOut;
+};
+
+export type AddMemberDirectlyResponse = AddMemberDirectlyResponses[keyof AddMemberDirectlyResponses];
+
 export type CheckVaultIntegrityData = {
     body?: never;
     path: {

@@ -58,7 +58,8 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         "vault_create" | "vault_clone" | "vault_merge" => &["name", "kind"],
         "vault_rename" => &["name"],
         "vault_invite" => &["vault_id", "user_email", "role"],
-        "vault_set_role" => &["email", "role"],
+        // the answer is `{ email, role }`: both echo the request
+        "vault_set_role" | "vault_add_member" => &["email", "role"],
         "vault_transfer_ownership" => &["email"],
         "vault_share_code" => &["role"],
         "vault_join_shared" => &["name"],

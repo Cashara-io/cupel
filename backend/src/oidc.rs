@@ -72,12 +72,16 @@ pub struct OidcConfig {
     /// `OIDC_ADMIN_GROUPS`: comma-separated provider groups whose members are instance admins. Empty (the
     /// default) means groups never decide who is an admin. Matching is exact and case-sensitive.
     pub admin_groups: Vec<String>,
+    /// `OIDC_SPACE_GROUPS`: comma-separated provider groups whose members join every shared space of their
+    /// organisation as a `member` (syntax `group` or `group=member`; see [`parse_space_groups`]). Empty (the
+    /// default) means groups never add anyone to a space. Matching is exact and case-sensitive.
+    pub space_groups: Vec<String>,
 }
 
 impl OidcConfig {
     /// Whether any setting needs the person's groups at sign-in. Off, no group claim is read or asked for.
     pub fn groups_wanted(&self) -> bool {
-        !self.admin_groups.is_empty()
+        !self.admin_groups.is_empty() || !self.space_groups.is_empty()
     }
 }
 
@@ -91,6 +95,7 @@ impl std::fmt::Debug for OidcConfig {
             .field("invite_accept_unverified_email", &self.invite_accept_unverified_email)
             .field("groups_claim", &self.groups_claim)
             .field("admin_groups", &self.admin_groups)
+            .field("space_groups", &self.space_groups)
             .field("provider_name", &self.provider_name)
             .field("require_mfa_claim", &self.require_mfa_claim)
             .field("mfa_acr", &self.mfa_acr)
@@ -124,8 +129,8 @@ impl AuthConfig {
             if var("OIDC_ISSUER").is_some() {
                 tracing::warn!("OIDC_ISSUER is set but AUTH_MODE=password: OIDC sign-in is off. Set AUTH_MODE=both or oidc to use it.");
             }
-            if var("OIDC_ADMIN_GROUPS").is_some() {
-                tracing::warn!("OIDC_ADMIN_GROUPS is set but AUTH_MODE=password: no provider sign-in happens, so groups decide nothing.");
+            if var("OIDC_ADMIN_GROUPS").is_some() || var("OIDC_SPACE_GROUPS").is_some() {
+                tracing::warn!("OIDC_ADMIN_GROUPS or OIDC_SPACE_GROUPS is set but AUTH_MODE=password: no provider sign-in happens, so groups decide nothing.");
             }
             return Ok(AuthConfig { mode, oidc: None });
         }
@@ -140,16 +145,21 @@ impl AuthConfig {
             None => Vec::new(),
             Some(list) => parse_group_list("OIDC_ADMIN_GROUPS", &list)?,
         };
+        let space_groups = match var("OIDC_SPACE_GROUPS") {
+            None => Vec::new(),
+            Some(list) => parse_space_groups(&list)?,
+        };
+        let groups_needed = !admin_groups.is_empty() || !space_groups.is_empty();
         // `groups` joins the default scopes only when a setting needs the groups. An explicit OIDC_SCOPES is the
         // operator's word and is used as written (some providers refuse a scope they do not know).
         let scopes = match var("OIDC_SCOPES") {
             Some(s) => {
-                if !admin_groups.is_empty() && !s.split_whitespace().any(|x| x == "groups") {
-                    tracing::warn!("OIDC_ADMIN_GROUPS is set and OIDC_SCOPES is explicit without `groups`: the provider only sends the groups claim if it does so for these scopes.");
+                if groups_needed && !s.split_whitespace().any(|x| x == "groups") {
+                    tracing::warn!("OIDC_ADMIN_GROUPS or OIDC_SPACE_GROUPS is set and OIDC_SCOPES is explicit without `groups`: the provider only sends the groups claim if it does so for these scopes.");
                 }
                 s
             }
-            None if !admin_groups.is_empty() => "openid email profile groups".into(),
+            None if groups_needed => "openid email profile groups".into(),
             None => "openid email profile".into(),
         };
         let provider_name = var("OIDC_PROVIDER_NAME").unwrap_or_else(|| "single sign-on".into());
@@ -170,6 +180,7 @@ impl AuthConfig {
                 invite_accept_unverified_email: var("OIDC_INVITE_ACCEPT_UNVERIFIED_EMAIL").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes")),
                 groups_claim,
                 admin_groups,
+                space_groups,
             }),
         })
     }
@@ -187,6 +198,40 @@ fn parse_group_list(key: &str, list: &str) -> Result<Vec<String>, String> {
         return Err(format!("{key} has a group name longer than {MAX_GROUP_LEN} characters: {:?}", long.chars().take(24).collect::<String>()));
     }
     Ok(groups)
+}
+
+/// `OIDC_SPACE_GROUPS`: a comma-separated list of `group` or `group=role`. The only role a group may give is
+/// `member`, so `systems` and `systems=member` mean the same. `owner` is refused on purpose: an owner can
+/// invite, remove, rename and delete, and a group is managed outside this server, so it must never be how
+/// someone becomes one. Any other role is an error too: a mistyped setting must not quietly grant less (or
+/// more) than the operator meant. The group name is everything before the last `=`, so a name with `=` in it
+/// (an LDAP distinguished name) cannot be written here, and neither can one with a comma.
+fn parse_space_groups(list: &str) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for entry in list.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let (name, role) = match entry.rsplit_once('=') {
+            Some((n, r)) => (n.trim(), r.trim()),
+            None => (entry, "member"),
+        };
+        match role {
+            "member" => {}
+            "owner" => return Err(format!("OIDC_SPACE_GROUPS gives {name:?} the role owner: a group can only add members (an owner is made by hand)")),
+            other => return Err(format!("OIDC_SPACE_GROUPS gives {name:?} the role {other:?}: the only role a group can give is member")),
+        }
+        if name.is_empty() {
+            return Err("OIDC_SPACE_GROUPS has an entry with no group name".into());
+        }
+        names.push(name.to_string());
+    }
+    // the same checks as OIDC_ADMIN_GROUPS: not empty, no name longer than any provider sends
+    let names = parse_group_list("OIDC_SPACE_GROUPS", &names.join(","))?;
+    let mut unique: Vec<String> = Vec::new();
+    for n in names {
+        if !unique.contains(&n) {
+            unique.push(n);
+        }
+    }
+    Ok(unique)
 }
 
 /// The longest group name read from a token or accepted in a setting.
@@ -750,5 +795,27 @@ mod tests {
         for bad in ["http://idp.example", "ftp://x", "https://u:p@idp.example", "javascript:alert(1)", "https://x#frag"] {
             assert!(!endpoint_ok(bad), "{bad}");
         }
+    }
+    #[test]
+    fn space_groups_read_as_group_or_group_equals_member_and_nothing_else() {
+        assert_eq!(parse_space_groups("systems").unwrap(), ["systems"]);
+        assert_eq!(parse_space_groups(" systems=member , ops ,systems").unwrap(), ["systems", "ops"], "trimmed, de-duplicated, in order");
+        // a group can never make an owner, and a mistyped role is an error rather than a guess
+        for bad in ["systems=owner", "ops,systems=owner", "systems=admin", "systems=", "systems=Member", "=member", "", " , ", "a=b=c"] {
+            assert!(parse_space_groups(bad).is_err(), "{bad:?} should be refused");
+        }
+        assert!(parse_space_groups(&"g".repeat(MAX_GROUP_LEN + 1)).is_err());
+        // the setting asks the provider for a groups claim, and unset leaves everything as it was
+        let base = [("AUTH_MODE", "oidc"), ("OIDC_ISSUER", "https://idp.example"), ("OIDC_CLIENT_ID", "x")];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let all: Vec<(&str, &str)> = base.iter().chain(extra.iter()).copied().collect();
+            AuthConfig::from_vars(vars(&all))
+        };
+        let o = with(&[("OIDC_SPACE_GROUPS", "systems=member")]).unwrap().oidc.unwrap();
+        assert_eq!(o.space_groups, ["systems"]);
+        assert!(o.groups_wanted() && o.scopes.contains("groups"), "{}", o.scopes);
+        assert!(with(&[("OIDC_SPACE_GROUPS", "systems=owner")]).is_err(), "startup refuses an owner group");
+        let o = with(&[]).unwrap().oidc.unwrap();
+        assert!(o.space_groups.is_empty() && !o.groups_wanted() && !o.scopes.contains("groups"));
     }
 }

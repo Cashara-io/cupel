@@ -274,6 +274,7 @@ pub fn settings(mode: AuthMode, issuer: &str) -> Settings {
                 mfa_acr: Vec::new(),
                 groups_claim: "groups".into(),
                 admin_groups: Vec::new(),
+                space_groups: Vec::new(),
             }),
         },
         ..test_settings()

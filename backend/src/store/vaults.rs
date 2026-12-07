@@ -210,8 +210,47 @@ pub const SHARED_COUNTS: Stmt = Stmt::new(
     r#"SELECT user, count() AS spaces FROM vault_member WHERE status = "active" AND vault.kind = "org" GROUP BY user"#,
 );
 
+/// The kind of a space, for the checks a direct add makes: a shared space is `org`, a personal one `personal`.
+/// A copy still being built (`status = "copying"`) is not a space yet.
+pub const VAULT_KIND: Stmt = Stmt::new("vaults.vault_kind", r#"SELECT id, kind FROM vault WHERE id = $vault AND status != "copying""#);
+
+/// An owner or an admin adds an existing account as an active member: no invitation to accept.
+pub const ADD_ACTIVE: Stmt = Stmt::new(
+    "vaults.add_active",
+    r#"CREATE vault_member SET vault = $vault, user = $user, role = $role, status = "active" RETURN AFTER"#,
+);
+
+/// Every shared space of this organisation (never a personal one, never a copy still being built).
+pub const SHARED_SPACE_IDS: Stmt = Stmt::new("vaults.shared_space_ids", r#"SELECT VALUE id FROM vault WHERE kind = "org" AND status != "copying""#);
+
+/// Every membership one person holds, any status, with how it came about.
+pub const MEMBERSHIPS_OF: Stmt = Stmt::new("vaults.memberships_of", "SELECT id, vault, role, status, source FROM vault_member WHERE user = $user");
+
+/// A membership the person's provider groups give (`OIDC_SPACE_GROUPS`): active, member, marked `group`.
+pub const ADD_FROM_GROUP: Stmt = Stmt::new(
+    "vaults.add_from_group",
+    r#"CREATE vault_member SET vault = $vault, user = $user, role = "member", status = "active", source = "group" RETURN AFTER"#,
+);
+
+/// Takes a group-given membership away. Guarded on the row still being exactly that, so a membership
+/// that has since been made by hand (promoted to owner, the mark cleared) is never removed here.
+pub const REMOVE_FROM_GROUP: Stmt = Stmt::new(
+    "vaults.remove_from_group",
+    r#"DELETE $id WHERE source = "group" AND role = "member" AND status = "active" RETURN BEFORE"#,
+);
+
+/// A hand change makes a membership the person's own: the mark that lets a group rule remove it goes.
+pub const CLEAR_SOURCE: Stmt = Stmt::new("vaults.clear_source", "UPDATE $id SET source = NONE RETURN NONE");
+
 pub const ALL: &[&Stmt] = &[
     &SHARED_COUNTS,
+    &VAULT_KIND,
+    &ADD_ACTIVE,
+    &SHARED_SPACE_IDS,
+    &MEMBERSHIPS_OF,
+    &ADD_FROM_GROUP,
+    &REMOVE_FROM_GROUP,
+    &CLEAR_SOURCE,
     &CREATE_PERSONAL,
     &CREATE_VAULT,
     &STAGE_COPY,

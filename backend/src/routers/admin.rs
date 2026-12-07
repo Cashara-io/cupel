@@ -275,6 +275,15 @@ fn describe(action: &str, target: &str, detail: &str, ok: bool, names: &HashMap<
             Some("owner") => format!("Invited {email} to {space} as an owner"),
             _ => format!("Invited {email} to {space}"),
         },
+        "vault.add_member" => match kv(detail, "role") {
+            Some("owner") => format!("Added {email} to {space} as an owner"),
+            _ => format!("Added {email} to {space}"),
+        },
+        "vault.group_add" => match rest_of(detail, "group") {
+            Some(g) => format!("Added {email} to {space} because they are in the sign-in provider group {g}"),
+            None => format!("Added {email} to {space} because of their sign-in provider group"),
+        },
+        "vault.group_remove" => format!("Removed {email} from {space} because they are no longer in the sign-in provider group that added them"),
         "vault.revoke" => format!("Withdrew the invitation for {email} to {space}"),
         "vault.member_remove" => format!("Removed {email} from {space}"),
         "vault.role" => match kv(detail, "role") {
@@ -486,6 +495,8 @@ fn reason_words(action: &str, outcome: &str) -> String {
     match (action, outcome) {
         // `vaults::service::invite_member_inner` refuses both with a plain bad request
         ("vault.invite", "validation.invalid") => "Already a member or invited, or no account has that email",
+        // `vaults::service::add_member_inner`: a personal space, an unknown or suspended account, or someone already in
+        ("vault.add_member", "validation.invalid") => "Not a shared space, no account has that email, the account is suspended, or they are already a member or invited",
         ("vault.join" | "vault.decline", "validation.invalid") => "There was no invitation waiting",
         ("vault.transfer", "validation.invalid") => "They already own it, or aren't a member",
         (_, "auth.not_found") => "No such account",
@@ -1404,6 +1415,17 @@ mod tests {
         assert_eq!(describe("vault.delete", "x", "", true, &n), "Deleted the space x");
         assert_eq!(describe("vault.member_remove", "x", "email=a@b.c", false, &n), "Couldn't remove a@b.c from x");
         assert_eq!(describe("vault.invite", "Team", "email=a@b.c role=member", false, &n), "Couldn't invite a@b.c to Team");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=member", true, &n), "Added a@b.c to Team");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=owner", true, &n), "Added a@b.c to Team as an owner");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=member", false, &n), "Couldn't add a@b.c to Team");
+        assert_eq!(
+            describe("vault.group_add", "Team", "email=a@b.c role=member group=eng, ops", true, &n),
+            "Added a@b.c to Team because they are in the sign-in provider group eng, ops"
+        );
+        assert_eq!(
+            describe("vault.group_remove", "Team", "email=a@b.c", true, &n),
+            "Removed a@b.c from Team because they are no longer in the sign-in provider group that added them"
+        );
         assert_eq!(describe("peer.left", "Team", "", false, &n), "Another Cupel stopped syncing Team (it keeps its copy) (didn't go through)");
         assert_eq!(reason_words("vault.invite", "validation.invalid"), "Already a member or invited, or no account has that email");
         assert_eq!(why_words("email=a@b.c role=member why=no_account"), Some("No account has that email yet"));

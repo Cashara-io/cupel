@@ -5,6 +5,7 @@ import {
   createVault,
   declineInvitation,
   deleteVault,
+  addMemberDirectly,
   inviteMember,
   leaveVault,
   listEntities,
@@ -131,6 +132,11 @@ export const useDeleteVault = () => useEndAccessMutation((id: string) => call(de
 export const useInviteMember = () =>
   useVaultMutation(({ id, email, role = "member" }: { id: string; email: string; role?: VaultRole }) =>
     call(inviteMember({ path: { vault_id: id }, body: { email, role } })),
+  );
+/** Put an existing account in a shared space at once, with no invitation to accept (an owner, or an organisation admin). */
+export const useAddMemberDirectly = () =>
+  useVaultMutation(({ id, email, role = "member" }: { id: string; email: string; role?: VaultRole }) =>
+    call(addMemberDirectly({ path: { vault_id: id }, body: { email, role } })),
   );
 export const useRemoveMember = () =>
   useVaultMutation(({ id, email }: { id: string; email: string }) => call(removeMember({ path: { vault_id: id, email } })));

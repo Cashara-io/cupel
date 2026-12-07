@@ -187,6 +187,7 @@ pub fn description(name: &str) -> &'static str {
         "vault_clone" => "Copy a vault's entities and memories into a new vault owned by the caller.",
         "vault_merge" => "Merge two vaults you belong to into a NEW vault: both are copied into it (the originals are never changed), and entities with the same kind and name are folded together -- aliases unioned, identical facts kept once, relations deduplicated.",
         "vault_invite" => "Invite a registered user by email to a vault (owner only). They must accept the invitation before getting access.",
+        "vault_add_member" => "Add an existing user of the organisation to a shared space at once, with no invitation to accept (an owner of the space, or an admin of the organisation, who may add members only and not themselves). Refused for a personal space.",
         "vault_members" => "List a vault's members and their roles.",
         "vault_get" => "One vault the caller belongs to: id, name, kind, the caller's role, created_at and active member count.",
         "vault_check" => "Check one vault for broken or leftover data: memories whose entity is gone, relations with a missing end, memories filed in a different vault from their entity, and a change log counter that fell behind. Read-only; `ok` is true when nothing needs attention.",
@@ -714,7 +715,7 @@ mod tests {
 
     #[test]
     fn mutating_tool_names_are_not_read_only() {
-        for name in ["vault_create", "vault_delete", "vault_invite", "vault_rename", "unknown_tool"] {
+        for name in ["vault_create", "vault_delete", "vault_invite", "vault_add_member", "vault_rename", "unknown_tool"] {
             assert!(!is_read_only(name), "{name} should not be read-only");
         }
     }
@@ -791,7 +792,7 @@ mod tests {
             "docs", "search", "get", "list", "links", "recall", "reflect", "entities_search", "entities_get",
             "entities_graph", "entity_types", "code_entity_upsert", "code_relate", "entity_relate", "memory_write", "memory_write_batch", "consolidate_observations",
             "memory_update", "entity_update", "memory_delete", "entity_delete", "entity_merge", "vault_create", "vault_list", "vault_clone", "vault_merge",
-            "vault_invite", "vault_members", "vault_remove_member", "vault_leave", "vault_rename", "vault_delete",
+            "vault_invite", "vault_add_member", "vault_members", "vault_remove_member", "vault_leave", "vault_rename", "vault_delete",
             "vault_invitations", "vault_accept_invitation", "vault_decline_invitation", "vault_set_role", "vault_transfer_ownership", "vault_get", "vault_check", "vault_repair",
             "document_upload", "document_list", "document_get", "document_download", "document_export", "document_delete",
             "skill_save", "skill_find", "skill_list", "skill_get", "skill_delete", "changes_since",
