@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{register, IdArgs, bad_args, parse_rid, parse_opt_rid, parse_vault_ids, to_tool_value, vault_ids_schema, ToolSpec};
+use super::{register, bad_args, parse_rid, parse_opt_rid, parse_vault_ids, to_tool_value, vault_ids_schema, ToolSpec};
 use super::kind_schema;
 use crate::entities::neighbourhood;
 use crate::entities::tools as entities_tools;
@@ -105,13 +105,28 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         }),
     );
 
+    /// `entities_get`'s own arguments (the `get` tool keeps the shared `IdArgs`).
+    #[derive(serde::Deserialize)]
+    struct EntitiesGetArgs {
+        id: String,
+        #[serde(default)]
+        run_id: Option<String>,
+    }
+
     register(
         registry,
         "entities_get",
-        json!({"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}),
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "run_id": {"type": "string", "description": "the `run_id` of the `dream` you are tidying with: read the entity as part of it. Reads as usual and adds nothing to the run; refused if the dream is not open for you in this entity's space"},
+            },
+            "required": ["id"],
+        }),
         Arc::new(|state, owner, args| {
             Box::pin(async move {
-                let a: IdArgs = match serde_json::from_value(args) {
+                let a: EntitiesGetArgs = match serde_json::from_value(args) {
                     Ok(a) => a,
                     Err(e) => return Ok(bad_args(e)),
                 };
@@ -119,6 +134,22 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Ok(r) => r,
                     Err(e) => return Ok(e),
                 };
+                // run_id present: this read is the agent's own tidying, not the person's use of the entity, so it
+                // records no heat (#275: whichever of the two issues merges second makes the heat call check this)
+                let run = match &a.run_id {
+                    Some(run_id) => match crate::dream::require_open(&state.db, owner, run_id).await {
+                        Ok(run) => Some(run),
+                        Err(e) => return Ok(e.to_tool_value()),
+                    },
+                    None => None,
+                };
+                if let Some(run) = &run {
+                    match crate::entities::service::vault_of(&state.db, &rid).await {
+                        Ok(Some(v)) if v == run.vault => {}
+                        Ok(_) => return Ok(crate::dream::unavailable().to_tool_value()),
+                        Err(e) => return Ok(e.to_tool_value()),
+                    }
+                }
                 match entities_tools::entities_get(&state.db, &state.control, owner, &rid).await {
                     Ok(Some(entity)) => Ok(serde_json::to_value(entity).unwrap_or_else(|e| json!({ "error": e.to_string() }))),
                     Ok(None) => Ok(crate::error::AppError::coded(crate::error::ErrorCode::EntityNotFound, "not found").to_tool_value()),
@@ -213,6 +244,8 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         to_id: String,
         #[serde(default)]
         reason: Option<String>,
+        #[serde(default)]
+        run_id: Option<String>,
     }
 
     register(
@@ -224,7 +257,8 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                 "from_id": {"type": "string", "description": "the entity the link starts from, e.g. the truck"},
                 "label": {"type": "string", "description": "lowercase words joined by _, read from_id label to_id, e.g. carries, supplied_by, ordered_by"},
                 "to_id": {"type": "string", "description": "the entity it points to, e.g. the order"},
-                "reason": {"type": "string", "description": "why they are linked, in one sentence; saved once as a fact on from_id; retries restore a missing reason"},
+                "reason": {"type": "string", "description": "why they are linked, in one sentence; saved once as a fact on from_id; retries restore a missing reason. Not allowed with `run_id`"},
+                "run_id": {"type": "string", "description": "the `run_id` of the `dream` you are tidying with: the new link is recorded in it so it can be undone together with the rest. Refused with `reason`, if the dream is not open for you in these entities' space, and past 50 changes"},
             },
             "required": ["from_id", "label", "to_id"],
         }),
@@ -242,7 +276,14 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
                 };
-                let result = entities_tools::entity_relate(&state.db, owner, &from_id, &to_id, &a.label, a.reason.as_deref()).await;
+                // run_id present: the link is part of a dream (nothing here records heat; #275 skips this call)
+                let result = match &a.run_id {
+                    Some(run_id) => match crate::dream::parse_run(run_id) {
+                        Ok(run) => entities_tools::entity_relate_in_run(&state.db, owner, &run, &from_id, &to_id, &a.label, a.reason.as_deref()).await,
+                        Err(e) => Err(e),
+                    },
+                    None => entities_tools::entity_relate(&state.db, owner, &from_id, &to_id, &a.label, a.reason.as_deref()).await,
+                };
                 Ok(to_tool_value(result))
             })
         }),
@@ -257,6 +298,8 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         aliases: Option<Vec<String>>,
         #[serde(default)]
         summary: Option<String>,
+        #[serde(default)]
+        run_id: Option<String>,
     }
 
     register(
@@ -269,6 +312,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                 "name": {"type": "string"},
                 "aliases": {"type": "array", "items": {"type": "string"}},
                 "summary": {"type": "string"},
+                "run_id": {"type": "string", "description": "the `run_id` of the `dream` you are tidying with: each field this changes is recorded in it, with its previous value, so it can be undone with the rest. Refused if the dream is not open for you in this entity's space, and past 50 changes"},
             },
             "required": ["entity_id"],
         }),
@@ -282,10 +326,14 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
                 };
-                let result = entities_tools::entity_update(
-                    &state.db, owner, &rid, a.name.as_deref(), a.aliases, a.summary.as_deref(),
-                )
-                .await;
+                // run_id present: the edit is part of a dream (nothing here records heat; #275 skips this call)
+                let result = match &a.run_id {
+                    Some(run_id) => match crate::dream::parse_run(run_id) {
+                        Ok(run) => entities_tools::entity_update_in_run(&state.db, owner, &run, &rid, a.name.as_deref(), a.aliases, a.summary.as_deref()).await,
+                        Err(e) => Err(e),
+                    },
+                    None => entities_tools::entity_update(&state.db, owner, &rid, a.name.as_deref(), a.aliases, a.summary.as_deref()).await,
+                };
                 Ok(to_tool_value(result.and_then(|e| e.ok_or_else(|| crate::error::AppError::coded(crate::error::ErrorCode::EntityNotFound, "entity not found")))))
             })
         }),
@@ -320,6 +368,9 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
     struct EntityMergeArgs {
         winner_id: String,
         loser_id: String,
+        /// Declared only so the call can be refused: an undeclared field would be dropped and the merge would go ahead.
+        #[serde(default)]
+        run_id: Option<String>,
     }
 
     register(
@@ -330,6 +381,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
             "properties": {
                 "winner_id": {"type": "string", "description": "the entity to keep"},
                 "loser_id": {"type": "string", "description": "the duplicate to merge in and delete"},
+                "run_id": {"type": "string", "description": "not allowed: a merge cannot be undone, so it is never part of a dream. Omit it"},
             },
             "required": ["winner_id", "loser_id"],
         }),
@@ -339,6 +391,9 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Ok(a) => a,
                     Err(e) => return Ok(bad_args(e)),
                 };
+                if a.run_id.is_some() {
+                    return Ok(crate::error::AppError::bad_request(crate::dream::MERGE_REFUSAL).to_tool_value());
+                }
                 let winner_id = match parse_rid("winner_id", &a.winner_id) {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
@@ -349,6 +404,82 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                 };
                 let result = entities_tools::entity_merge(&state.db, owner, &winner_id, &loser_id).await;
                 Ok(to_tool_value(result))
+            })
+        }),
+    );
+
+    #[derive(serde::Deserialize)]
+    struct DreamArgs {
+        vault_id: String,
+        #[serde(default)]
+        focus: Option<String>,
+        #[serde(default)]
+        limit: Option<usize>,
+    }
+
+    register(
+        registry,
+        "dream",
+        json!({
+            "type": "object",
+            "properties": {
+                "vault_id": {"type": "string", "description": "the space to tidy (a vault id or its name)"},
+                "focus": {"type": "string", "description": "an entity id: list only what involves it"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": crate::dream::MAX_LIMIT, "description": format!("most items to return (default {}, at most {})", crate::dream::DEFAULT_LIMIT, crate::dream::MAX_LIMIT)},
+            },
+            "required": ["vault_id"],
+        }),
+        Arc::new(|state, owner, args| {
+            Box::pin(async move {
+                let a: DreamArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(bad_args(e)),
+                };
+                let vault = match parse_rid("vault_id", &a.vault_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                let focus = match parse_opt_rid("focus", &a.focus) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                Ok(to_tool_value(crate::dream::dream(&state.db, owner, &vault, focus.as_ref(), a.limit).await))
+            })
+        }),
+    );
+
+    #[derive(serde::Deserialize)]
+    struct DreamUndoArgs {
+        vault_id: String,
+        run_id: String,
+    }
+
+    register(
+        registry,
+        "dream_undo",
+        json!({
+            "type": "object",
+            "properties": {
+                "vault_id": {"type": "string", "description": "the space the dream was in (a vault id or its name)"},
+                "run_id": {"type": "string", "description": "the `run_id` `dream` returned"},
+            },
+            "required": ["vault_id", "run_id"],
+        }),
+        Arc::new(|state, owner, args| {
+            Box::pin(async move {
+                let a: DreamUndoArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(bad_args(e)),
+                };
+                let vault = match parse_rid("vault_id", &a.vault_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                let run = match parse_rid("run_id", &a.run_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                Ok(to_tool_value(crate::dream::undo(&state.db, owner, &vault, &run).await))
             })
         }),
     );

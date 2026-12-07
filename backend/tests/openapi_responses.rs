@@ -67,6 +67,21 @@ async fn vault_responses_match_their_schemas() {
     let id = created["id"].as_str().unwrap().to_string();
     c.call("renameVault", &format!("/api/vaults/{id}"), Some(json!({"name": "Crew"}))).await;
     c.call("listMembers", &format!("/api/vaults/{id}/members"), None).await;
+    // the health report: pending until the job has run, then the stored report; both match the schema
+    let pending = c.call("getVaultHealth", &format!("/api/vaults/{id}/health"), None).await;
+    assert_eq!(pending, json!({"status": "pending"}));
+    let org = c.app.state.org(&c.app.user.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&id).unwrap(), 1, 1).await.unwrap();
+    let ready = c.call("getVaultHealth", &format!("/api/vaults/{id}/health"), None).await;
+    assert_eq!(ready["status"], "ready");
+    // dreams: none yet; one opened by the tool and changed with its run id; the list shows it, the undo route reverts it
+    let none = c.call("listVaultDreams", &format!("/api/vaults/{id}/dreams"), None).await;
+    assert_eq!(none, json!([]));
+    let run = c.app.tool("dream", json!({"vault_id": id})).await["run_id"].as_str().unwrap().to_string();
+    let listed = c.call("listVaultDreams", &format!("/api/vaults/{id}/dreams"), None).await;
+    assert_eq!(listed[0]["id"], run.as_str());
+    let undone = c.call("undoVaultDream", &format!("/api/vaults/{id}/dreams/{run}/undo"), None).await;
+    assert_eq!(undone["undone"], 0);
     c.call("listInvitations", "/api/vaults/invitations", None).await;
     c.call("cloneVault", &format!("/api/vaults/{id}/clone"), Some(json!({"name": "Copy", "kind": "org"}))).await;
     let other = c.call("createVault", "/api/vaults", Some(json!({"name": "Other"}))).await;

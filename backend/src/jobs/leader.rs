@@ -67,6 +67,7 @@ pub async fn tick(state: &AppState, n: u64) {
             reconcile_embeddings(&org_state).await;
             reconcile_redact_backfill(&org_state, super::window(3600)).await;
             reconcile_fact_dates_backfill(&org_state, super::window(3600)).await;
+            reconcile_space_health(&org_state, super::window(crate::health::WINDOW_SECS)).await;
             if let Err(e) = crate::vaults::service::discard_stale_copies(&org_state.db).await {
                 tracing::warn!(error = %e.message, "deleting stale vault copies failed");
             }
@@ -74,6 +75,9 @@ pub async fn tick(state: &AppState, n: u64) {
                 tracing::warn!(error = %e.message, "pruning extension events failed");
             }
             crate::changes::prune_due(&org_state.db).await;
+            if let Err(e) = crate::dream::prune(&org_state.db).await {
+                tracing::warn!(error = %e.message, "pruning old dream runs failed");
+            }
             if org_state.db.schema_version() >= crate::subject::export::SCHEMA_VERSION
                 && let Err(e) = crate::store::subject::EXPORT_PRUNE.on(&org_state.db).await
             {
@@ -196,6 +200,22 @@ pub async fn reconcile_fact_dates_backfill(state: &OrgState, window: u64) {
     let Some(owner) = owners.into_iter().next() else { return };
     let key = format!("{}:{}:{}:{window}", kind::FACT_DATES_BACKFILL, state.db.org().key(), super::fact_dates::VERSION);
     super::enqueue_lossy(&state.control, NewJob::new(kind::FACT_DATES_BACKFILL, owner, key).in_org(state.db.org())).await;
+}
+
+/// One `space_health` job per space whose change-log or ontology counter differs from the stored report's
+/// (or that has no report). The key carries a six-hour `window`, so a second tick or leader in the window
+/// queues nothing and a busy space is checked at most once per window; a space whose counters have not
+/// moved since its report is not queued in any window.
+pub async fn reconcile_space_health(state: &OrgState, window: u64) {
+    let due = match crate::health::due(state).await {
+        Ok(d) => d,
+        Err(e) => return tracing::warn!(error = %e.message, "listing spaces that need a health check failed"),
+    };
+    for d in due {
+        let key = format!("{}:{}:{window}", kind::SPACE_HEALTH, d.vault.to_string());
+        let payload = serde_json::json!({ "vault": d.vault.to_string(), "change_seq": d.change_seq, "ontology_seq": d.ontology_seq });
+        super::enqueue_lossy(&state.control, NewJob::new(kind::SPACE_HEALTH, d.owner, key).in_org(state.db.org()).payload(payload)).await;
+    }
 }
 
 /// Cache records still missing an embedding, for owners that can embed.

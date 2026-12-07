@@ -1,0 +1,88 @@
+---
+source: tests/golden_tools.rs
+expression: stable
+---
+{
+  "status": "ready",
+  "vault": "vault:<id33>",
+  "computed_at": "<ts>",
+  "change_seq": 1,
+  "ontology_seq": 1,
+  "thin": {
+    "total": 2,
+    "examples": [
+      {
+        "id": "person:<id34>",
+        "name": "Alice",
+        "kind": "person"
+      },
+      {
+        "id": "organisation:<id35>",
+        "name": "Acme Pty",
+        "kind": "organisation"
+      }
+    ]
+  },
+  "no_links": {
+    "total": 0,
+    "examples": []
+  },
+  "stuck_summary": {
+    "total": 0,
+    "examples": [],
+    "note": "Summaries are not being built: no chat model"
+  },
+  "structural": {
+    "dangling_memories": {
+      "count": 0,
+      "capped": false,
+      "ids": []
+    },
+    "misfiled_memories": {
+      "count": 0,
+      "capped": false,
+      "ids": []
+    },
+    "dangling_relations": {
+      "count": 0,
+      "capped": false,
+      "ids": []
+    },
+    "change_log": {
+      "count": 0,
+      "behind": false,
+      "top": 4,
+      "counter": 4
+    }
+  },
+  "missing_link": {
+    "total": 1,
+    "capped": false,
+    "skipped_names": 0,
+    "examples": [
+      {
+        "from": {
+          "id": "person:<id34>",
+          "name": "Alice",
+          "kind": "person",
+          "aliases": []
+        },
+        "to": {
+          "id": "organisation:<id35>",
+          "name": "Acme Pty",
+          "kind": "organisation",
+          "aliases": []
+        },
+        "fact": {
+          "id": "memory:<id36>",
+          "text": "Alice works with Acme Pty on the new roof"
+        }
+      }
+    ]
+  },
+  "likely_duplicate": {
+    "total": 0,
+    "capped": false,
+    "examples": []
+  }
+}

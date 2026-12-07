@@ -170,6 +170,7 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   // roles and ownership: promote, demote, hand over and back (an owner always remains)
   expect((await ok("vault_get", { vault_id: team.id })).member_count).toBe(2);
   expect((await ok("vault_check", { vault_id: team.id })).ok).toBe(true);
+  expect((await ok("vault_health", { vault_id: team.id })).status).toMatch(/^(pending|ready)$/); // the stored report; never a scan
   expect((await ok("vault_repair", { vault_id: team.id })).repaired).toBeTruthy();
   expect((await ok("vault_set_role", { vault_id: team.id, email: friend.email, role: "owner" })).role).toBe("owner");
   expect((await ok("vault_set_role", { vault_id: team.id, email: friend.email, role: "member" })).role).toBe("member");

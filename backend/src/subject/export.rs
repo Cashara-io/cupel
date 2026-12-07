@@ -375,6 +375,8 @@ async fn workspace_part(state: &OrgState, subject: &RecordId, zip: &mut Zip, cat
     put(zip, categories, ws, "sources", &format!("{dir}/sources.json"), sources.len(), json!(sources))?;
     put(zip, categories, ws, "recordings", &format!("{dir}/recordings.json"), recordings.len(), json!(recordings))?;
     put(zip, categories, ws, "extensions", &format!("{dir}/extensions.json"), extensions.len(), json!(extensions))?;
+    let dreams = crate::dream::export(db, subject).await?;
+    put(zip, categories, ws, "dream_runs", &format!("{dir}/dream_runs.json"), dreams.len(), json!(dreams))?;
     let reviews = access_reviews_about(db, subject).await?;
     put(zip, categories, ws, "access_reviews", &format!("{dir}/access_reviews.json"), reviews.len(), json!(reviews))?;
 
@@ -562,6 +564,8 @@ async fn build_organisation(app: &AppState, state: &OrgState, subject: &RecordId
     put(&mut zip, &mut categories, ws, "api_tokens", "api_tokens.json", tokens.len(), json!(tokens))?;
     put(&mut zip, &mut categories, ws, "connected_apps", "connected_apps.json", apps.len(), json!(apps))?;
     put(&mut zip, &mut categories, ws, "audit_events", "audit_events.json", audit.len(), json!(audit))?;
+    let dreams = crate::dream::export(db, subject).await?;
+    put(&mut zip, &mut categories, ws, "dream_runs", "dream_runs.json", dreams.len(), json!(dreams))?;
     let reviews = access_reviews_about(db, subject).await?;
     put(&mut zip, &mut categories, ws, "access_reviews", "access_reviews.json", reviews.len(), json!(reviews))?;
     let mut red = Redactions::default();

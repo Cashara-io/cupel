@@ -92,6 +92,7 @@ fn role_goldens<'a>(g: &'a mut Golden, bob: &'a eunomia_backend::models_user::Us
     Box::pin(g.snap("vault_decline_invitation", "vault_decline_invitation", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_get", "vault_get", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_check", "vault_check", json!({"vault_id": handover}))).await;
+    Box::pin(g.snap("vault_health", "vault_health", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_repair", "vault_repair", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_set_role", "vault_set_role", json!({"vault_id": handover, "email": bob.email, "role": "owner"}))).await;
     Box::pin(g.snap("vault_set_role__last_owner", "vault_set_role", json!({"vault_id": handover, "email": g.app.user.email.clone(), "role": "member"}))).await;
@@ -311,6 +312,38 @@ async fn goldens() {
         "view": "impact", "start_id": repo_id, "headline": "The repository moves to a new host.",
         "affected": [{"entity_id": file_id, "path": [part_of], "why": "It is part of the repository."}],
     }))).await;
+
+    // -- the health report with something in it (last, in a space of its own): a fact that names an entity
+    // it is not linked to (a duplicate pair is left out: which of its two ids is smaller is random, so which comes first is) --
+    let health = s(&g.app.tool("vault_create", json!({"name": "Health", "kind": "org"})).await, "/id");
+    for (name, kind, text) in [
+        ("Alice", "person", "Alice works with Acme Pty on the new roof"),
+        ("Acme Pty", "organisation", "Acme Pty is a roofer"),
+    ] {
+        g.app.tool("memory_write", json!({"subject_name": name, "subject_kind": kind, "text": text, "vault_id": health})).await;
+    }
+    let org = g.app.state.org(&g.app.user.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&health).unwrap(), 1, 1).await.unwrap();
+    Box::pin(g.snap("vault_health__ready", "vault_health", json!({"vault_id": health}))).await;
+
+    // -- a dream over a space of its own (last: its ids first appear here): Alice names Acme Pty and is not linked
+    // to it. Their fact counts differ, so the worklist's order (hottest first) does not depend on random ids --
+    let tidy = s(&g.app.tool("vault_create", json!({"name": "Tidy", "kind": "org"})).await, "/id");
+    for (name, kind, text) in [
+        ("Alice", "person", "Alice works with Acme Pty on the new roof"),
+        ("Alice", "person", "Alice drives a ute"),
+        ("Alice", "person", "Alice likes tea"),
+        ("Acme Pty", "organisation", "Acme Pty is a roofer"),
+        ("Acme Pty", "organisation", "Acme Pty has a yard in the north"),
+    ] {
+        g.app.tool("memory_write", json!({"subject_name": name, "subject_kind": kind, "text": text, "vault_id": tidy})).await;
+    }
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&tidy).unwrap(), 1, 1).await.unwrap();
+    let dreamt = Box::pin(g.snap("dream", "dream", json!({"vault_id": tidy}))).await;
+    let run = s(&dreamt, "/run_id");
+    let linked = g.app.tool("entity_relate", json!({"from_id": s(&dreamt, "/items/0/entities/0/id"), "to_id": s(&dreamt, "/items/0/entities/1/id"), "label": "works_with", "run_id": run})).await;
+    assert!(linked.get("error").is_none(), "{linked}");
+    Box::pin(g.snap("dream_undo", "dream_undo", json!({"vault_id": tidy, "run_id": run}))).await;
 
     let registered: BTreeSet<String> = registry::all_tools().keys().map(|k| k.to_string()).collect();
     let missing: Vec<_> = registered.difference(&g.covered).collect();

@@ -29,6 +29,9 @@ pub fn router() -> Router<AppState> {
         .route("/vaults/{vault_id}/transfer", post(transfer_ownership))
         .route("/vaults/{vault_id}/leave", post(leave_vault))
         .route("/vaults/{vault_id}/integrity", get(check_integrity).post(repair_integrity))
+        .route("/vaults/{vault_id}/health", get(vault_health))
+        .route("/vaults/{vault_id}/dreams", get(list_dreams))
+        .route("/vaults/{vault_id}/dreams/{run_id}/undo", post(undo_dream))
         .route("/vaults/{vault_id}/invitations", get(list_pending_invites))
         .route("/vaults/{vault_id}/invitations/accept", post(accept_invitation))
         .route("/vaults/{vault_id}/invitations/decline", post(decline_invitation))
@@ -513,6 +516,58 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     Ok(Json(crate::integrity::repair(&state.db, &user.id, &rid).await?))
 }
 
+#[utoipa::path(
+    operation_id = "getVaultHealth",
+    get,
+    path = "/api/vaults/{vault_id}/health",
+    tag = "vaults",
+    summary = "What in a space needs attention",
+    description = "The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+    params(("vault_id" = String, Path)),
+    responses((status = 200, body = crate::health::HealthReport), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn vault_health(State(state): State<AppState>, user: User, Path(vault_id): Path<String>) -> AppResult<Json<crate::health::HealthReport>> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    Ok(Json(crate::health::read(&state.db, &user.id, &rid).await?))
+}
+
+#[utoipa::path(
+    operation_id = "listVaultDreams",
+    get,
+    path = "/api/vaults/{vault_id}/dreams",
+    tag = "vaults",
+    summary = "A space's dreams",
+    description = "The tidy-up passes agents ran on the space with `dream` (newest first): who, when, how many changes, whether undone, and whether the caller may undo it (the person who ran it, or an owner).",
+    params(("vault_id" = String, Path)),
+    responses((status = 200, body = Vec<crate::dream::DreamRun>), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn list_dreams(State(state): State<AppState>, user: User, Path(vault_id): Path<String>) -> AppResult<Json<Vec<crate::dream::DreamRun>>> {
+    let state_org = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    Ok(Json(crate::dream::list(&state_org.db, &state.control, &user.id, &rid).await?))
+}
+
+#[utoipa::path(
+    operation_id = "undoVaultDream",
+    post,
+    path = "/api/vaults/{vault_id}/dreams/{run_id}/undo",
+    tag = "vaults",
+    summary = "Undo a dream",
+    description = "Reverts what a dream changed, newest first, in one transaction: links it made are removed and fields it edited are put back unless they changed since (those are listed in `skipped`, and the rest is still reverted). The person who ran it or an owner of the space may; once only. Facts are never touched.",
+    params(("vault_id" = String, Path), ("run_id" = String, Path)),
+    responses((status = 200, body = crate::dream::UndoOut), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn undo_dream(State(state): State<AppState>, user: User, Path((vault_id, run_id)): Path<(String, String)>) -> AppResult<Json<crate::dream::UndoOut>> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    let run = crate::rid::parse(&run_id).map_err(|_| AppError::not_found("dream not found"))?;
+    Ok(Json(crate::dream::undo(&state.db, &user.id, &rid, &run).await?))
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     list_vaults,
@@ -532,6 +587,9 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     leave_vault,
     check_integrity,
     repair_integrity,
+    vault_health,
+    list_dreams,
+    undo_dream,
     accept_invitation,
     decline_invitation,
 ))]

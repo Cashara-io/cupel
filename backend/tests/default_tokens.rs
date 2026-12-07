@@ -391,10 +391,15 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
         let batch = call(&app,&token,"memory_write_batch",json!({"items":[{"vault_id":team,"subject_name":"Escape item","subject_kind":"person","text":"must not write"}]})).await;
         assert_eq!(batch["written"],0);
         assert_eq!(batch["results"][0]["code"],"auth.scope","{batch}");
+        // A dream needs a stored health report (made here, as the job would) and its undo needs the run it opened.
+        let org_state = app.state.org(&app.user.org).await.unwrap();
+        eunomia_backend::health::run(&org_state,&rid::parse(&bound).unwrap(),1,1).await.unwrap();
+        let tidy_run = Box::pin(app.tool("dream",json!({"vault_id":bound}))).await["run_id"].clone();
+        assert!(tidy_run.is_string(),"a dream opens a run in the bound space: {tidy_run}");
         let cases = vec![
             ("docs",json!({})), ("list",json!({})), ("search",json!({"query":"needle","mode":"keyword"})),
             ("get",json!({"id":"fixture:note:personal"})), ("links",json!({"id":"fixture:note:personal"})),
-            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
+            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_health",json!({})), ("dream",json!({})), ("dream_undo",json!({"run_id":tidy_run})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
             ("memory_write",json!({"subject_name":"Personal Extra","subject_kind":"person","text":"PERSONAL"})),
             ("memory_write_batch",json!({"items":[{"subject_name":"Personal Batch","subject_kind":"person","text":"PERSONAL"}]})),
             ("recall",json!({"query":"needle"})), ("reflect",json!({"query":"needle"})),

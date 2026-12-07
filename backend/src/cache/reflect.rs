@@ -121,7 +121,7 @@ pub async fn reflect(
 ) -> AppResult<Value> {
     // a bounded context: one long transcript among the hits cannot crowd out the rest or blow the
     // model's window, and every citation index still maps to an item the model was shown
-    let recall::Recalled { items, incomplete } =
+    let recall::Recalled { items, incomplete, .. } =
         recall::recall(db, settings, owner, query, None, limit, Some(REFLECT_TOKENS), None, vault_ids, false).await?;
     let mut out = if items.is_empty() && !incomplete.is_empty() {
         // not "nothing exists": the search could not finish

@@ -113,6 +113,24 @@ pub async fn entity_relate(
     Ok(EntityRelateOut { relation, reason_memory_id, redacted })
 }
 
+/// [`entity_relate`] made with a dream run: no `reason` (it writes a fact, and undo never leaves or deletes
+/// one), and the link's undo record is written with it ([`service::relate_in_run`]).
+pub async fn entity_relate_in_run(
+    db: &OrgDb,
+    owner: &RecordId,
+    run: &RecordId,
+    from_id: &RecordId,
+    to_id: &RecordId,
+    label: &str,
+    reason: Option<&str>,
+) -> AppResult<EntityRelateOut> {
+    if reason.map(str::trim).is_some_and(|r| !r.is_empty()) {
+        return Err(crate::error::AppError::bad_request(crate::dream::REASON_REFUSAL));
+    }
+    let relation = service::relate_in_run(db, owner, run, from_id, to_id, label).await?;
+    Ok(EntityRelateOut { relation, reason_memory_id: None, redacted: Vec::new() })
+}
+
 /// Writes the fact. With a chat model, a `supersede` job then marks the earlier facts about the
 /// subject it makes no longer true (see `supersede`); the write does not wait for the model.
 #[allow(clippy::too_many_arguments)]
@@ -207,6 +225,19 @@ pub async fn entity_update(
     summary: Option<&str>,
 ) -> AppResult<Option<service::EntityOut>> {
     service::update_entity(db, owner, entity_id, name, aliases, summary).await
+}
+
+/// [`entity_update`] made with a dream run: each field it changes is recorded with its previous and new value.
+pub async fn entity_update_in_run(
+    db: &OrgDb,
+    owner: &RecordId,
+    run: &RecordId,
+    entity_id: &RecordId,
+    name: Option<&str>,
+    aliases: Option<Vec<String>>,
+    summary: Option<&str>,
+) -> AppResult<Option<service::EntityOut>> {
+    service::update_entity_in_run(db, owner, run, entity_id, name, aliases, summary).await
 }
 
 pub async fn entity_delete(db: &OrgDb, owner: &RecordId, entity_id: &RecordId) -> AppResult<bool> {

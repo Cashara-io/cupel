@@ -1355,6 +1355,107 @@ pub async fn update_entity(
     Ok(Some(entity_out(&row)))
 }
 
+/// The space an entity is in, whoever asks (a caller that goes on to check its own access).
+pub(crate) async fn vault_of(db: &OrgDb, entity_id: &RecordId) -> AppResult<Option<RecordId>> {
+    Ok(select_entity(db, entity_id).await?.map(|r| r.vault))
+}
+
+/// [`add_relation`] made with a dream run (#276): the link and its undo record go in one transaction
+/// ([`store::dream::RELATE_IN_RUN`]), so either both exist or neither does, and two parallel calls cannot both take
+/// the run's last slot. A run that is not open for this caller in these entities' space, and a full one, are
+/// refused before anything is written; a link that already existed is returned and records nothing.
+pub async fn relate_in_run(db: &OrgDb, owner: &RecordId, run: &RecordId, from_id: &RecordId, to_id: &RecordId, label: &str) -> AppResult<RelationOut> {
+    if db.schema_version() < crate::dream::SCHEMA_VERSION {
+        return Err(crate::dream::unavailable());
+    }
+    let label = crate::ontology::Label::parse(label)?;
+    let label = label.as_str();
+    let (from, _) = relation_endpoints(db, owner, from_id, to_id, label).await?;
+    #[derive(Deserialize, SurrealValue)]
+    struct Written {
+        relation: RelationRow,
+        created: bool,
+    }
+    let stmt = &store::dream::RELATE_IN_RUN;
+    let written = with_retry(|| async {
+        let mut res = stmt
+            .on(db)
+            .bind(("run", run.clone()))
+            .bind(("user", owner.clone()))
+            .bind(("vault", from.vault.clone()))
+            .bind(("in", from_id.clone()))
+            .bind(("out", to_id.clone()))
+            .bind(("label", label.to_string()))
+            .bind(("owner", owner.clone()))
+            .await?
+            .check()?;
+        res.take::<Option<Written>>(stmt.slot)?.ok_or_else(|| surrealdb::Error::query("relation write returned no row".into(), None))
+    })
+    .await
+    .map_err(crate::dream::run_error)?;
+    if written.created {
+        changes::record(db, &from.vault, changes::CREATED, changes::RELATION, &written.relation.id).await;
+    }
+    Ok(relation_out(&written.relation, None, None))
+}
+
+/// [`update_entity`] made with a dream run (#276): the edit and one undo record per field it changed (previous
+/// and new value) in one transaction ([`store::dream::UPDATE_IN_RUN`]); the same refusals as [`relate_in_run`],
+/// and a call that would take the run past 50 changes is refused whole.
+pub async fn update_entity_in_run(
+    db: &OrgDb,
+    owner: &RecordId,
+    run: &RecordId,
+    entity_id: &RecordId,
+    name: Option<&str>,
+    aliases: Option<Vec<String>>,
+    summary: Option<&str>,
+) -> AppResult<Option<EntityOut>> {
+    if db.schema_version() < crate::dream::SCHEMA_VERSION {
+        return Err(crate::dream::unavailable());
+    }
+    let name = name.map(str::trim);
+    super::merge_alias::validate(name, aliases.as_deref().unwrap_or_default())?;
+    if name == Some("") {
+        return Err(AppError::bad_request("entity name can't be empty"));
+    }
+    let Some(row) = select_entity(db, entity_id).await? else { return Ok(None) };
+    if !accessible(db, owner, &row.vault, Action::WriteMemories).await? {
+        return Ok(None);
+    }
+    #[derive(Deserialize, SurrealValue)]
+    struct Written {
+        entity: EntityRow,
+        changed: i64,
+    }
+    let stmt = &store::dream::UPDATE_IN_RUN;
+    let written = with_retry(|| async {
+        let mut res = stmt
+            .on(db)
+            .bind(("run", run.clone()))
+            .bind(("user", owner.clone()))
+            .bind(("vault", row.vault.clone()))
+            .bind(("id", entity_id.clone()))
+            .bind(("table", entity_id.table().to_string()))
+            .bind(("set_name", name.is_some()))
+            .bind(("name", name.unwrap_or_default().to_string()))
+            .bind(("set_aliases", aliases.is_some()))
+            .bind(("aliases", aliases.clone().unwrap_or_default()))
+            .bind(("set_summary", summary.is_some()))
+            .bind(("summary", summary.unwrap_or_default().to_string()))
+            .bind(("merge_prefix", super::merge_alias::PREFIX))
+            .await?
+            .check()?;
+        res.take::<Option<Written>>(stmt.slot)?.ok_or_else(|| surrealdb::Error::query("entity update returned no row".into(), None))
+    })
+    .await
+    .map_err(crate::dream::run_error)?;
+    if written.changed > 0 {
+        changes::record(db, &written.entity.vault, changes::UPDATED, changes::ENTITY, entity_id).await;
+    }
+    Ok(Some(entity_out(&written.entity)))
+}
+
 /// Reserved merge aliases are local owner decisions, never peer input.
 /// Strip the entire namespace, including malformed entries, without blocking sync.
 pub(crate) fn peer_aliases(aliases: Vec<String>) -> Vec<String> {

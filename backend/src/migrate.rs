@@ -57,7 +57,9 @@ pub const MIGRATIONS: &[(u32, &str, &str)] = &[
     (44, "audit_chain", include_str!("../migrations/tenant/0044_audit_chain.surql")),
     (45, "erasure", include_str!("../migrations/tenant/0045_erasure.surql")),
     (46, "fact_dates", include_str!("../migrations/tenant/0046_fact_dates.surql")),
-    // 47 to 51 belong to branches that merge with this one
+    (47, "space_health", include_str!("../migrations/tenant/0047_space_health.surql")),
+    (48, "dream", include_str!("../migrations/tenant/0048_dream.surql")),
+    // 49 to 51 belong to branches that merge with this one
     (52, "vault_member_source", include_str!("../migrations/tenant/0052_vault_member_source.surql")),
 ];
 

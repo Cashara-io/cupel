@@ -76,7 +76,7 @@ VOLATILE="${UPDATE_PATH_VOLATILE:-job job_leader audit_event audit_log tool_usag
 # the seed cites no record). Where <from-tag> lacks one, the update must add it to
 # every org database, holding only what the backfill writes (new_rows below). Their counts are checked
 # on their own, so they are left out of the before/after diff.
-NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated}"
+NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated space_health dream_run}"
 # Control tables added by control migrations (0009: two-step verification; 0011: erasure records and the
 # per-workspace erasure locks; 0012: organisation invitations; 0016: an organisation's AI settings, the
 # metered usage counters and the operator's price rows). Empty after an update: nothing backfills them, the
@@ -90,6 +90,12 @@ NEW_CONTROL_TABLES="${UPDATE_PATH_NEW_CONTROL_TABLES:-mfa_recovery_code mfa_chal
 # hold instead: every head is its ledger's newest sealed event, one genesis per ledger, the rows from
 # before the update stay unchained and untouched, and a re-run only appends to the chain.
 CHAIN_TABLES="${UPDATE_PATH_CHAIN_TABLES:-audit_head audit_checkpoint}"
+# Org tables the scheduler leader fills by itself after an update (0047_space_health: one health report per
+# space, written by a background job once the leader's slow tick finds a space with no report). A new table
+# like the others, but how many rows it holds depends on when the leader ticks, so it is left out of the exact
+# count comparisons (stable, the new-table diffs and the what-if check) and gets its own check instead
+# (space_health_ok): at most one row per space, each naming a space that exists.
+LEADER_TABLES="${UPDATE_PATH_LEADER_TABLES:-space_health}"
 BUILT_FROM=0
 # A fake GitHub token shape (built here, never a real one) in one fact: the backfill must redact it.
 FAKE_GH="ghp_$(printf 'Ab1Cd2Ef3G%.0s' 1 2 3 4)"
@@ -149,7 +155,7 @@ counts() { # counts: "<db>.<table> <rows>" for control and every org database, s
       'to_entries[] | "\($db).\($t[.key]) \(.value.result[0].count // 0)"'
   done | sort
 }
-stable() { awk -v v=" $VOLATILE $NEW_TABLES $CHAIN_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' "$1"; }
+stable() { awk -v v=" $VOLATILE $NEW_TABLES $CHAIN_TABLES $LEADER_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' "$1"; }
 tables() { cut -d' ' -f1 "$1"; }
 # new_rows DB TABLE : the rows a NEW_TABLES table holds right after the update. None (nothing backfills
 # the change log), bar what the redaction backfill (0024) writes: one marker row per org and, in the org
@@ -171,7 +177,19 @@ expected_new() { # expected_new COUNTS-BEFORE : "<db>.<table> <new_rows>" for ea
   } | sort
 }
 added() { awk 'NR == FNR { seen[$1] = 1; next } !($1 in seen)' "$1" "$2" | sort; }   # added BEFORE AFTER : lines of AFTER whose table BEFORE lacks
-no_chain() { awk -v v=" $CHAIN_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }'; }   # drops the chain tables (the "audit chain" checks cover them)
+no_chain() { awk -v v=" $CHAIN_TABLES $LEADER_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }'; }   # drops the chain tables (the "audit chain" checks cover them)
+# space_health_ok : in every org database the report table exists, holds between zero and one row per space,
+# and every row names a space that exists. (The leader writes these by itself, so the count is not exact.)
+space_health_ok() {
+  local db rows spaces dangling
+  for db in $(org_dbs); do
+    echo 'INFO FOR DB;' | sql "$db" | jq -e '.[0].result.tables | has("space_health")' >/dev/null || { log "$db has no space_health table"; return 1; }
+    rows="$(echo 'SELECT count() FROM space_health GROUP ALL;' | sql "$db" | jq -r '.[0].result[0].count // 0')"
+    spaces="$(echo 'SELECT count() FROM vault GROUP ALL;' | sql "$db" | jq -r '.[0].result[0].count // 0')"
+    dangling="$(echo 'SELECT VALUE id FROM space_health WHERE vault.id = NONE;' | sql "$db" | jq -r '.[0].result | length')"
+    [ "$rows" -ge 0 ] && [ "$rows" -le "$spaces" ] && [ "$dangling" = 0 ] || { log "$db: $rows space_health rows for $spaces spaces, $dangling naming no space"; return 1; }
+  done
+}
 # The audit chain, read from control. chain_events: "<ledger> <seq> <hash>" of every sealed event.
 chain_events() { echo 'SELECT ledger, seq, hash FROM audit_event WHERE seq != NONE ORDER BY ledger, seq;' | sql control | jq -r '.[0].result[] | "\(.ledger) \(.seq) \(.hash)"'; }
 legacy_events() { echo 'SELECT count() FROM audit_event WHERE ledger = NONE GROUP ALL;' | sql control | jq -r '.[0].result[0].count // 0'; }
@@ -635,6 +653,7 @@ check "no table gone after the update" test -z "$(added "$W/counts-after.txt" "$
 expected_new "$W/counts-before.txt" > "$W/new-expected.txt"; added "$W/counts-before.txt" "$W/counts-after.txt" | no_chain > "$W/new-after.txt"
 check "the new tables are exactly the migrations' ($NEW_TABLES), in every org database, holding only the backfill's rows" diff "$W/new-expected.txt" "$W/new-after.txt"
 diff "$W/new-expected.txt" "$W/new-after.txt" | head -20
+check "the health report table ($LEADER_TABLES) exists in every org database, with at most one row per space, each naming a space that exists" space_health_ok
 # The audit chain (control 0010). The rows the old release wrote have no ledger: the update chains none of
 # them and deletes none (more may have been written by the old release after the snapshot, the update
 # request itself). What is sealed after the update is one consistent chain per ledger.
@@ -946,10 +965,10 @@ if grep -q '\.ontology_kind ' "$W/new-expected.txt"; then
     jq -e '.coverage > 0 and any(.matched[]; .term == "kind" and .name == "product")' "$W/coverage-after.json"
 
   wait_jobs 120
-  counts | awk -v v=" $VOLATILE " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' > "$W/counts-whatif-before.txt"
+  counts | awk -v v=" $VOLATILE $LEADER_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' > "$W/counts-whatif-before.txt"
   # the Latte at 7 instead of 4.5: 7 + 6
   mcp "$TOKEN_A" scenario_run "{\"vault_id\":\"$TEAM\",\"changes\":[{\"set\":{\"entity_id\":\"$LATTE\",\"property\":\"price\",\"value\":7}}],\"metrics\":[\"total_price\"]}" > "$W/scenario.json"
-  counts | awk -v v=" $VOLATILE " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' > "$W/counts-whatif-after.txt"
+  counts | awk -v v=" $VOLATILE $LEADER_TABLES " '{ split($1, a, "."); if (index(v, " " a[2] " ") == 0) print }' > "$W/counts-whatif-after.txt"
   check "scenario_run: total_price 10.5 really, 13 in the what-if" \
     jq -e '.baseline[0].metric == "total_price" and .baseline[0].value == 10.5 and .scenario[0].value == 13 and .scenario[0].delta == 2.5' "$W/scenario.json"
   check "the what-if wrote nothing (every ontology and entity table, every org)" diff "$W/counts-whatif-before.txt" "$W/counts-whatif-after.txt"
