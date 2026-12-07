@@ -7,12 +7,19 @@ import { useId, useState, type ReactNode } from "react";
 import { CaretDownIcon } from "@phosphor-icons/react/ssr";
 import ErrorLine, { failure } from "@/components/ErrorLine";
 import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
-import type { EntityCheck, HealthReport, RecordsCheck } from "@/lib/gen";
-import { useVaultHealth } from "@/lib/queries/vaults";
+import type { DuplicateCheck, EntityCheck, HealthReport, MissingLinkCheck, MissingLinkExample, PairEntity, RecordsCheck } from "@/lib/gen";
+import { useAddRelation } from "@/lib/queries/entities";
+import { useVaultHealth, vaultKeys } from "@/lib/queries/vaults";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Vault } from "@/lib/types";
 import { DetailSection, ICON, ago } from "./bits";
 
 const number = new Intl.NumberFormat("en-AU");
+
+const entityHref = (id: string, vault: string) => `/entities?id=${encodeURIComponent(id)}&vault=${encodeURIComponent(vault)}`;
+
+/** A total that stopped counting at its cap reads "10,000+". */
+const count = (n: number, capped: boolean) => `${number.format(n)}${capped ? "+" : ""}`;
 
 /** True when every check came back empty: the report has nothing to show. */
 export function allClear(r: HealthReport): boolean {
@@ -21,6 +28,8 @@ export function allClear(r: HealthReport): boolean {
     (r.no_links?.total ?? 0) === 0 &&
     (r.thin?.total ?? 0) === 0 &&
     (r.stuck_summary?.total ?? 0) === 0 &&
+    (r.missing_link?.total ?? 0) === 0 &&
+    (r.likely_duplicate?.total ?? 0) === 0 &&
     (s?.dangling_memories.count ?? 0) === 0 &&
     (s?.misfiled_memories.count ?? 0) === 0 &&
     (s?.dangling_relations.count ?? 0) === 0 &&
@@ -66,6 +75,8 @@ export default function HealthSection({ vault }: { vault: Vault }) {
             check={report.stuck_summary}
             vault={vault.id}
           />
+          <MissingLinkRow check={report.missing_link} vault={vault.id} />
+          <DuplicateRow check={report.likely_duplicate} vault={vault.id} />
           <RecordsRow label="Memories with no entity" hint="Memories whose person or topic is gone." check={report.structural?.dangling_memories} />
           <RecordsRow label="Memories in the wrong space" hint="Filed here, but their person or topic lives in another space." check={report.structural?.misfiled_memories} />
           <RecordsRow label="Relations with a missing end" hint="Links with one side deleted." check={report.structural?.dangling_relations} />
@@ -122,7 +133,7 @@ function EntityRow({ label, hint, check, vault }: { label: string; hint: string;
         <ul className="flex flex-col gap-1" aria-label={`${label}: examples`}>
           {check.examples.map((e) => (
             <li key={e.id} className="flex items-baseline gap-2 min-w-0 text-[14px]">
-              <Link className="link truncate" href={`/entities?id=${encodeURIComponent(e.id)}&vault=${encodeURIComponent(vault)}`}>
+              <Link className="link truncate" href={entityHref(e.id, vault)}>
                 {e.name}
               </Link>
               <span className="text-[12px] shrink-0" style={{ color: "var(--ink-dim)" }}>
@@ -145,7 +156,7 @@ function EntityRow({ label, hint, check, vault }: { label: string; hint: string;
 function RecordsRow({ label, hint, check }: { label: string; hint: string; check?: RecordsCheck | null }) {
   if (!check) return null;
   return (
-    <Row label={label} hint={hint} total={`${number.format(check.count)}${check.capped ? "+" : ""}`}>
+    <Row label={label} hint={hint} total={count(check.count, check.capped)}>
       {check.ids.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={`${label}: records`}>
           {check.ids.map((id) => (
@@ -174,5 +185,148 @@ function ChangeLogRow({ report }: { report: HealthReport }) {
       total={log.behind ? "Behind" : "OK"}
       note={log.behind ? `The change log counter (${log.counter}) is behind the log (${log.top}).` : undefined}
     />
+  );
+}
+
+function EntityLink({ entity, vault }: { entity: PairEntity; vault: string }) {
+  return (
+    <Link className="link" href={entityHref(entity.id, vault)}>
+      {entity.name}
+    </Link>
+  );
+}
+
+/** A fact names an entity its subject is not linked to. Linking is the person's act, one pair at a time. */
+function MissingLinkRow({ check, vault }: { check?: MissingLinkCheck | null; vault: string }) {
+  if (!check) return null;
+  const more = check.total - check.examples.length;
+  return (
+    <Row
+      label="Missing links"
+      hint="A fact names something its subject is not linked to."
+      total={count(check.total, check.capped)}
+      note={check.skipped_names > 0 ? `${number.format(check.skipped_names)} names left out: too many facts use them.` : undefined}
+    >
+      {check.examples.length > 0 && (
+        <ul className="flex flex-col gap-3" aria-label="Missing links: examples">
+          {check.examples.map((e) => (
+            <MissingLinkItem key={`${e.from.id}-${e.to.id}`} example={e} vault={vault} />
+          ))}
+          {more > 0 && (
+            <li className="text-[13px]" style={{ color: "var(--ink-dim)" }}>
+              and {number.format(more)} more
+            </li>
+          )}
+        </ul>
+      )}
+    </Row>
+  );
+}
+
+function MissingLinkItem({ example, vault }: { example: MissingLinkExample; vault: string }) {
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
+  const add = useAddRelation();
+  const qc = useQueryClient();
+  const submit = async () => {
+    const trimmed = label.trim();
+    if (!trimmed) {
+      setProblem("Say how they are related, for example works with.");
+      return;
+    }
+    setProblem(null);
+    try {
+      await add.mutateAsync({ id: example.from.id, to_id: example.to.id, label: trimmed });
+      await qc.invalidateQueries({ queryKey: vaultKeys.health(vault) });
+    } catch (e) {
+      setProblem(failure(e, "Could not link them.").message);
+    }
+  };
+  return (
+    <li className="flex flex-col gap-1 min-w-0">
+      <p className="text-[14px]">
+        <EntityLink entity={example.from} vault={vault} /> mentions <EntityLink entity={example.to} vault={vault} />
+      </p>
+      <p className="text-[13px] break-words" style={{ color: "var(--ink-dim)" }}>
+        {example.fact.text}
+      </p>
+      {!open && (
+        <div>
+          <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
+            Link them
+          </button>
+        </div>
+      )}
+      {open && (
+        <form
+          className="flex flex-col gap-1.5"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <label htmlFor={id} className="text-[13px] font-medium">
+            How is {example.from.name} related to {example.to.name}?
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id={id}
+              className="field h-10 px-3 text-[14px] flex-1 min-w-[200px]"
+              placeholder="works with, supplies, part of…"
+              value={label}
+              aria-invalid={!!problem || undefined}
+              onChange={(e) => {
+                setLabel(e.target.value);
+                setProblem(null);
+              }}
+              style={problem ? { borderColor: "var(--critical)" } : undefined}
+            />
+            <button type="submit" className="btn btn-primary btn-sm" disabled={add.isPending}>
+              {add.isPending ? "Linking…" : "Link"}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+          {problem && (
+            <p role="alert" className="text-[13px]" style={{ color: "var(--critical)" }}>
+              {problem}
+            </p>
+          )}
+        </form>
+      )}
+    </li>
+  );
+}
+
+/** Two entities of one kind that read as the same thing. No merge here: merging deletes an entity and stays where it is. */
+function DuplicateRow({ check, vault }: { check?: DuplicateCheck | null; vault: string }) {
+  if (!check) return null;
+  const more = check.total - check.examples.length;
+  return (
+    <Row label="Likely duplicates" hint="Two entities of one kind with the same or overlapping names." total={count(check.total, check.capped)}>
+      {check.examples.length > 0 && (
+        <ul className="flex flex-col gap-1" aria-label="Likely duplicates: examples">
+          {check.examples.map((e) => (
+            <li key={`${e.left.id}-${e.right.id}`} className="flex items-baseline gap-2 min-w-0 text-[14px]">
+              <EntityLink entity={e.left} vault={vault} />
+              <span style={{ color: "var(--ink-dim)" }}>and</span>
+              <EntityLink entity={e.right} vault={vault} />
+              <span className="text-[12px] shrink-0" style={{ color: "var(--ink-dim)" }}>
+                {e.left.kind}
+              </span>
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="text-[13px]" style={{ color: "var(--ink-dim)" }}>
+              and {number.format(more)} more
+            </li>
+          )}
+        </ul>
+      )}
+    </Row>
   );
 }

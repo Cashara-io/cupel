@@ -16,7 +16,7 @@ pub(super) fn reserved(name: &str) -> bool {
     name.trim().to_lowercase().starts_with(PREFIX)
 }
 
-pub(super) fn visible(aliases: &[String]) -> Vec<String> {
+pub(crate) fn visible(aliases: &[String]) -> Vec<String> {
     aliases.iter().filter(|a| !reserved(a)).cloned().collect()
 }
 

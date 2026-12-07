@@ -10430,7 +10430,7 @@
           "vaults"
         ],
         "summary": "What in a space needs attention",
-        "description": "The stored health report: entities with no links, thin entities, stuck summaries and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+        "description": "The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
         "operationId": "getVaultHealth",
         "parameters": [
           {
@@ -15212,6 +15212,47 @@
           }
         }
       },
+      "DuplicateCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "capped",
+          "examples"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The check stopped at 10,000 pairs: there may be more."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateExample"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pairs found, less the examples dropped since (an entity gone)."
+          }
+        }
+      },
+      "DuplicateExample": {
+        "type": "object",
+        "description": "Two entities of one kind that are probably the same thing; `left` has the smaller id.",
+        "required": [
+          "left",
+          "right"
+        ],
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/PairEntity"
+          },
+          "right": {
+            "$ref": "#/components/schemas/PairEntity"
+          }
+        }
+      },
       "EnabledBody": {
         "type": "object",
         "required": [
@@ -15862,6 +15903,23 @@
           }
         }
       },
+      "FactRef": {
+        "type": "object",
+        "description": "The fact a missing link was found in, as it is now.",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "Untrusted text: written by anyone who could write to the space, or extracted from a document."
+          }
+        }
+      },
       "FieldProfile": {
         "type": "object",
         "description": "One field of one record type, from a sample.",
@@ -16255,6 +16313,28 @@
               "null"
             ],
             "description": "When the checks ran (RFC 3339)."
+          },
+          "likely_duplicate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DuplicateCheck",
+                "description": "Entities of one kind that are probably the same thing."
+              }
+            ]
+          },
+          "missing_link": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MissingLinkCheck",
+                "description": "Facts that name an entity their subject is not linked to (a report from before this check has none)."
+              }
+            ]
           },
           "no_links": {
             "oneOf": [
@@ -18387,6 +18467,58 @@
           }
         }
       },
+      "MissingLinkCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "capped",
+          "skipped_names",
+          "examples"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The check stopped at 10,000 pairs: there may be more."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingLinkExample"
+            },
+            "description": "The first 200 in catalogue order of the fact's subject, as they are now."
+          },
+          "skipped_names": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Names left out because facts of more than 50 different subjects use them: a common word, not a reference."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run)."
+          }
+        }
+      },
+      "MissingLinkExample": {
+        "type": "object",
+        "description": "A fact on `from` that names `to`, which `from` is not linked to.",
+        "required": [
+          "from",
+          "to",
+          "fact"
+        ],
+        "properties": {
+          "fact": {
+            "$ref": "#/components/schemas/FactRef"
+          },
+          "from": {
+            "$ref": "#/components/schemas/PairEntity"
+          },
+          "to": {
+            "$ref": "#/components/schemas/PairEntity"
+          }
+        }
+      },
       "ModelsOut": {
         "type": "object",
         "required": [
@@ -18964,6 +19096,34 @@
           "has_account",
           "pending_claim"
         ]
+      },
+      "PairEntity": {
+        "type": "object",
+        "description": "An entity named in a pair, as it is now, with its visible aliases.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "aliases"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The aliases a person set (never the internal merge redirects)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "PatchBody": {
         "type": "object",

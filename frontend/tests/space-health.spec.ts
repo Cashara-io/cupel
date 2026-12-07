@@ -84,3 +84,59 @@ test("a space where every check is empty says nothing needs attention", async ({
   // the skipped check is still explained
   await expect(page.getByText("Summaries are not being built: no chat model")).toBeVisible();
 });
+
+// Missing links and likely duplicates (issue #272).
+
+const alice = { id: "person:alice", name: "Alice", kind: "person", aliases: [] as string[] };
+const acme = { id: "organisation:acme", name: "Acme Pty", kind: "organisation", aliases: ["Acme"] };
+const MISSING = {
+  total: 1,
+  capped: false,
+  skipped_names: 0,
+  examples: [{ from: alice, to: acme, fact: { id: "memory:f1", text: "Alice works with Acme Pty on the new roof" } }],
+};
+const DUPLICATES = {
+  total: 1,
+  capped: false,
+  examples: [{ left: { id: "person:bob", name: "Bob", kind: "person", aliases: [] }, right: { id: "person:robert", name: "Robert", kind: "person", aliases: ["Bob"] } }],
+};
+
+test("a missing link needs a label to link, and the pair is gone once linked", async ({ page }) => {
+  let linked = false;
+  const related: unknown[] = [];
+  await page.route("**/api/entities/*/relations", async (route) => {
+    related.push(route.request().postDataJSON());
+    linked = true;
+    await route.fulfill({ json: { id: "relates_to:x", from_id: alice.id, to_id: acme.id, label: "works with" } });
+  });
+  await page.route("**/api/vaults/*/health", (route) =>
+    route.fulfill({ json: { ...CLEAR, missing_link: linked ? { ...MISSING, total: 0, examples: [] } : MISSING, likely_duplicate: DUPLICATES } }),
+  );
+  await registerAndOnboard(page, uniqueEmail("health-link"));
+  await page.goto("/vaults");
+  const heading = page.getByRole("heading", { name: "Health", level: 3 });
+  if (!(await heading.isVisible({ timeout: 3000 }).catch(() => false))) {
+    await page.getByRole("button", { name: /^Personal/ }).click();
+  }
+  const checks = page.getByRole("list", { name: "Health checks" });
+  await checks.getByRole("button", { name: /Missing links/ }).click();
+  await expect(page.getByText("Alice works with Acme Pty on the new roof")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Alice" })).toHaveAttribute("href", /\/entities\?id=person%3Aalice/);
+
+  // the label is required: an empty submit says so and sends nothing
+  await page.getByRole("button", { name: "Link them" }).click();
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Say how they are related");
+  expect(related).toHaveLength(0);
+
+  await page.getByPlaceholder("works with, supplies, part of…").fill("works with");
+  await page.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByText("Alice works with Acme Pty on the new roof")).toHaveCount(0);
+  expect(related).toEqual([{ to_id: acme.id, label: "works with" }]);
+
+  // duplicates show both names as links, with no merge button
+  await checks.getByRole("button", { name: /Likely duplicates/ }).click();
+  await expect(page.getByRole("link", { name: "Bob" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Robert" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /merge/i })).toHaveCount(0);
+});

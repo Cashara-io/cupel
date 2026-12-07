@@ -13,8 +13,8 @@ use super::Stmt;
 macro_rules! entity_pages {
     ($($table:literal => $first:ident, $after:ident;)*) => {
         $(
-            const $first: Stmt = Stmt::new(concat!("health.first_", $table), concat!("SELECT id, name FROM ", $table, " WHERE vault = $vault ORDER BY name LIMIT $limit"));
-            const $after: Stmt = Stmt::new(concat!("health.after_", $table), concat!("SELECT id, name FROM ", $table, " WHERE vault = $vault AND name > $after ORDER BY name LIMIT $limit"));
+            const $first: Stmt = Stmt::new(concat!("health.first_", $table), concat!("SELECT id, name, aliases FROM ", $table, " WHERE vault = $vault ORDER BY name LIMIT $limit"));
+            const $after: Stmt = Stmt::new(concat!("health.after_", $table), concat!("SELECT id, name, aliases FROM ", $table, " WHERE vault = $vault AND name > $after ORDER BY name LIMIT $limit"));
         )*
 
         /// The statements that read `table`: its first page and a page after a name.
@@ -30,7 +30,7 @@ macro_rules! entity_pages {
             $(&$first, &$after,)*
             &ENTITY_FIRST, &ENTITY_AFTER, &NEXT_KIND,
             &FACTS, &PROPERTIES, &APPROVED_PROPERTIES, &RELATIONS, &MEMBERS, &VAULT_EXISTS, &VAULT_COUNTERS, &STORED_COUNTERS,
-            &SAVE, &LOAD, &NAMES,
+            &SAVE, &LOAD, &NAMES, &FACT_TEXTS,
         ];
     };
 }
@@ -45,19 +45,20 @@ entity_pages! {
 }
 
 const ENTITY_FIRST: Stmt =
-    Stmt::new("health.first_entity", "SELECT id, name FROM entity WHERE vault = $vault AND kind = $kind ORDER BY name LIMIT $limit");
+    Stmt::new("health.first_entity", "SELECT id, name, aliases FROM entity WHERE vault = $vault AND kind = $kind ORDER BY name LIMIT $limit");
 const ENTITY_AFTER: Stmt =
-    Stmt::new("health.after_entity", "SELECT id, name FROM entity WHERE vault = $vault AND kind = $kind AND name > $after ORDER BY name LIMIT $limit");
+    Stmt::new("health.after_entity", "SELECT id, name, aliases FROM entity WHERE vault = $vault AND kind = $kind AND name > $after ORDER BY name LIMIT $limit");
 
 /// The next custom kind after `$kind` in the space (`""` for the first): the walk's step from one kind to the next.
 pub const NEXT_KIND: Stmt =
     Stmt::new("health.next_kind", "SELECT VALUE kind FROM entity WHERE vault = $vault AND kind > $kind ORDER BY kind LIMIT 1");
 
-/// The memories of one page of entities: what the checks count. A fact is `world` or `experience` and not
-/// superseded; `at` is when it was last written. Rows filed in another space are left out by the caller.
+/// The memories of one page of entities: what the checks count, and the text the missing-link check reads.
+/// A fact is `world` or `experience` and not superseded; `at` is when it was last written. Rows filed in
+/// another space are left out by the caller.
 pub const FACTS: Stmt = Stmt::new(
     "health.facts",
-    "SELECT subject, vault, type, status, updated_at ?? created_at AS at FROM memory WHERE subject IN $ids",
+    "SELECT id, subject, vault, type, status, text, updated_at ?? created_at AS at FROM memory WHERE subject IN $ids",
 );
 
 /// Which approved property each value of one page of entities belongs to (the values are not read).
@@ -106,5 +107,8 @@ pub const SAVE: Stmt = Stmt::new(
 /// A space's stored report.
 pub const LOAD: Stmt = Stmt::new("health.load", "SELECT vault, change_seq, ontology_seq, computed_at, checks FROM $id");
 
-/// Current name and kind of the entities in `$ids` that are in `$vault` (one that is gone or moved is absent).
-pub const NAMES: Stmt = Stmt::new("health.names", "SELECT id, name, kind FROM $ids WHERE vault = $vault");
+/// Current name, kind and aliases of the entities in `$ids` that are in `$vault` (one that is gone or moved is absent).
+pub const NAMES: Stmt = Stmt::new("health.names", "SELECT id, name, kind, aliases FROM $ids WHERE vault = $vault");
+
+/// The facts in `$ids` that are in `$vault`: their text and status (one that is gone or moved is absent).
+pub const FACT_TEXTS: Stmt = Stmt::new("health.fact_texts", "SELECT id, text, status FROM $ids WHERE vault = $vault");

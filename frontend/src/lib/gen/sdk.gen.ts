@@ -3647,7 +3647,7 @@ export const cloneVault = <ThrowOnError extends boolean = false>(options: Option
 /**
  * What in a space needs attention
  *
- * The stored health report: entities with no links, thin entities, stuck summaries and the structural checks of the integrity check. Never runs a scan: `{"status": "pending"}` until the background job has produced one.
+ * The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{"status": "pending"}` until the background job has produced one.
  */
 export const getVaultHealth = <ThrowOnError extends boolean = false>(options: Options<GetVaultHealthData, ThrowOnError>): RequestResult<GetVaultHealthResponses, GetVaultHealthErrors, ThrowOnError> => (options.client ?? client).get<GetVaultHealthResponses, GetVaultHealthErrors, ThrowOnError>({
     security: [{

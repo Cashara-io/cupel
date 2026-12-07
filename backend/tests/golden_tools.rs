@@ -310,6 +310,19 @@ async fn goldens() {
         "affected": [{"entity_id": file_id, "path": [part_of], "why": "It is part of the repository."}],
     }))).await;
 
+    // -- the health report with something in it (last, in a space of its own): a fact that names an entity
+    // it is not linked to (a duplicate pair is left out: which of its two ids is smaller is random, so which comes first is) --
+    let health = s(&g.app.tool("vault_create", json!({"name": "Health", "kind": "org"})).await, "/id");
+    for (name, kind, text) in [
+        ("Alice", "person", "Alice works with Acme Pty on the new roof"),
+        ("Acme Pty", "organisation", "Acme Pty is a roofer"),
+    ] {
+        g.app.tool("memory_write", json!({"subject_name": name, "subject_kind": kind, "text": text, "vault_id": health})).await;
+    }
+    let org = g.app.state.org(&g.app.user.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&health).unwrap(), 1, 1).await.unwrap();
+    Box::pin(g.snap("vault_health__ready", "vault_health", json!({"vault_id": health}))).await;
+
     let registered: BTreeSet<String> = registry::all_tools().keys().map(|k| k.to_string()).collect();
     let missing: Vec<_> = registered.difference(&g.covered).collect();
     let extra: Vec<_> = g.covered.difference(&registered).collect();

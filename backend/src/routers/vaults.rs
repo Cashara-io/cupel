@@ -496,7 +496,7 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     path = "/api/vaults/{vault_id}/health",
     tag = "vaults",
     summary = "What in a space needs attention",
-    description = "The stored health report: entities with no links, thin entities, stuck summaries and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+    description = "The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
     params(("vault_id" = String, Path)),
     responses((status = 200, body = crate::health::HealthReport), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
     security(("cookie" = []), ("bearer" = [])),

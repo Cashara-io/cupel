@@ -308,8 +308,138 @@ async fn the_page_queries_are_index_range_reads_not_table_scans() {
     assert!(plan.contains("IndexScan") && plan.contains("memory_subject_idx") && !plan.contains("TableScan"), "{plan}");
 }
 
-/// 50,000 entities with a fact each and a link between neighbours: how long the job takes and how much
-/// memory it peaks at. Not run in CI. `cargo test --test space_health scale -- --ignored --nocapture`.
+// ---- missing links and likely duplicates (#272) ------------------------------------------------
+
+fn pair_names(check: &Value) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = check["examples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let side = |a: &str, b: &str| e.get(a).or_else(|| e.get(b)).unwrap()["name"].as_str().unwrap().to_string();
+            (side("from", "left"), side("to", "right"))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[tokio::test]
+async fn a_fact_that_names_an_unlinked_entity_is_reported_until_they_are_linked() {
+    let app = TestApp::new().await;
+    let vault = personal(&app).await;
+    let alice = write(&app, "Alice", "person", "Alice works with Acme Pty on the new roof", "world").await;
+    let acme = write(&app, "Acme Pty", "organisation", "Acme Pty is a roofer", "world").await;
+    // none of these may match: inside a longer word, three characters, held by two entities, a code entity
+    write(&app, "Mark", "person", "Mark is new here", "world").await;
+    write(&app, "Dana", "person", "Dana joined Marketing last week", "world").await;
+    write(&app, "Ann", "person", "Ann is new here", "world").await;
+    write(&app, "Eve", "person", "Eve met Ann at lunch", "world").await;
+    write(&app, "Kim", "person", "Kim is new here", "world").await;
+    write(&app, "Lee", "person", "Lee is new here", "world").await;
+    sql(&app, "UPDATE person SET aliases = ['Shared Pal'] WHERE name IN ['Kim', 'Lee']").await;
+    write(&app, "Fay", "person", "Fay phoned Shared Pal", "world").await;
+    write(&app, "main", "file", "main is the entry point", "world").await;
+    write(&app, "Carl", "person", "Carl edited main today", "world").await;
+    // a superseded fact produces no finding
+    write(&app, "Erin", "person", "Erin works with Initech", "world").await;
+    write(&app, "Initech", "organisation", "Initech is a bank", "world").await;
+    sql(&app, "UPDATE memory SET status = 'superseded' WHERE text = 'Erin works with Initech'").await;
+
+    run(&app, &vault).await;
+    let r = report(&app, &vault).await;
+    let missing = &r["missing_link"];
+    assert_eq!(pair_names(missing), [("Alice".to_string(), "Acme Pty".to_string())], "{r}");
+    assert_eq!((&missing["total"], &missing["capped"], &missing["skipped_names"]), (&json!(1), &json!(false), &json!(0)));
+    let e = &missing["examples"][0];
+    assert_eq!(e["fact"]["text"], "Alice works with Acme Pty on the new roof");
+    assert_eq!((e["from"]["id"].as_str(), e["to"]["id"].as_str()), (Some(alice.as_str()), Some(acme.as_str())));
+
+    // linked after the run (either direction): the next read drops the pair, and so does the next run
+    ok(app.tool("entity_relate", json!({"from_id": acme, "to_id": alice, "label": "employs"})).await);
+    let r = report(&app, &vault).await;
+    assert_eq!((r["missing_link"]["total"].as_i64(), r["missing_link"]["examples"].as_array().map(Vec::len)), (Some(0), Some(0)), "{r}");
+    run(&app, &vault).await;
+    assert_eq!(report(&app, &vault).await["missing_link"]["total"], 0);
+}
+
+#[tokio::test]
+async fn a_pair_is_reported_once_however_many_facts_name_it() {
+    let app = TestApp::new().await;
+    let vault = personal(&app).await;
+    write(&app, "Alice", "person", "Alice works with Acme Pty", "world").await;
+    write(&app, "Alice", "person", "Alice bought a ladder from Acme Pty", "world").await;
+    write(&app, "Acme Pty", "organisation", "Acme Pty hired Alice", "world").await;
+    run(&app, &vault).await;
+    let r = report(&app, &vault).await;
+    assert_eq!(r["missing_link"]["total"], 1, "{r}");
+    assert_eq!(r["missing_link"]["examples"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_name_in_the_facts_of_fifty_one_subjects_is_a_common_word() {
+    let app = TestApp::new().await;
+    let vault = personal(&app).await;
+    write(&app, "Initech", "organisation", "Initech is a bank", "world").await;
+    write(&app, "Hooli", "organisation", "Hooli is a search company", "world").await;
+    let owner = app.user.id.to_string();
+    sql(
+        &app,
+        &format!(
+            "LET $v = {vault}; \
+             FOR $i IN 0..51 {{ \
+                 LET $p = (CREATE person SET owner = {owner}, vault = $v, name = string::concat('Worker ', <string>(100 + $i)))[0].id; \
+                 CREATE memory SET owner = {owner}, vault = $v, subject = $p, text = 'banks with Initech', type = 'world'; \
+             }}; \
+             FOR $i IN 0..50 {{ \
+                 LET $p = (CREATE person SET owner = {owner}, vault = $v, name = string::concat('Clerk ', <string>(100 + $i)))[0].id; \
+                 CREATE memory SET owner = {owner}, vault = $v, subject = $p, text = 'works for Hooli', type = 'world'; \
+             }};"
+        ),
+    )
+    .await;
+    run(&app, &vault).await;
+    let r = report(&app, &vault).await;
+    assert_eq!(r["missing_link"]["skipped_names"], 1, "Initech: 51 subjects: {r}");
+    assert_eq!(r["missing_link"]["total"], 50, "Hooli: 50 subjects is still a reference, and Initech yields none: {r}");
+}
+
+#[tokio::test]
+async fn likely_duplicates_follow_the_three_rules_within_one_kind() {
+    let app = TestApp::new().await;
+    let vault = personal(&app).await;
+    write(&app, "Robert", "person", "Robert is a builder", "world").await;
+    write(&app, "Bob", "person", "Bob is a builder", "world").await;
+    sql(&app, "UPDATE person SET aliases = ['Bob'] WHERE name = 'Robert'").await;
+    write(&app, "Acme Pty Ltd", "organisation", "Acme Pty Ltd is a roofer", "world").await;
+    write(&app, "Acme Pty", "organisation", "Acme Pty is a roofer", "world").await;
+    write(&app, "John Smith", "person", "John Smith is a plumber", "world").await;
+    write(&app, "John Doe", "person", "John Doe is a plumber", "world").await;
+    write(&app, "Smith Mary", "person", "Smith Mary is a tiler", "world").await;
+    write(&app, "Mary Smith", "person", "Mary Smith is a tiler", "world").await;
+    // a person and an organisation with the same name are not duplicates
+    write(&app, "Sam Hill", "person", "Sam Hill is a driver", "world").await;
+    write(&app, "Sam Hill", "organisation", "Sam Hill is a firm", "world").await;
+    // a word 11 entities share pairs none of them
+    for i in 0..11 {
+        write(&app, &format!("Zeta Unit{i}"), "location", &format!("Zeta Unit{i} is a site"), "world").await;
+    }
+    run(&app, &vault).await;
+    let r = report(&app, &vault).await;
+    let dup = &r["likely_duplicate"];
+    let mut got: Vec<String> = pair_names(dup).iter().map(|(a, b)| if a <= b { format!("{a} / {b}") } else { format!("{b} / {a}") }).collect();
+    got.sort();
+    assert_eq!(got, ["Acme Pty / Acme Pty Ltd", "Bob / Robert", "Mary Smith / Smith Mary"], "{r}");
+    assert_eq!((dup["total"].as_i64(), dup["capped"].as_bool()), (Some(3), Some(false)));
+    let first = &dup["examples"][0];
+    assert!(first["left"]["id"].as_str().unwrap() < first["right"]["id"].as_str().unwrap(), "the smaller id first: {first}");
+    let robert = dup["examples"].as_array().unwrap().iter().flat_map(|e| [&e["left"], &e["right"]]).find(|e| e["name"] == "Robert").unwrap();
+    assert_eq!(robert["aliases"], json!(["Bob"]), "the visible aliases are shown");
+}
+
+/// 50,000 entities with a fact each and a link between neighbours (each fact also names the entity two
+/// along, which it is not linked to, so the missing-link check runs into its 10,000 cap): how long the job
+/// takes, both text checks included, and how much memory it peaks at. Not run in CI. `cargo test --test space_health scale -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn scale_fifty_thousand_entities() {
@@ -326,8 +456,8 @@ async fn scale_fifty_thousand_entities() {
                      LET $n = {chunk} * 1000 + $i; \
                      LET $p = type::record('person', string::concat('s', <string>$n)); \
                      CREATE $p SET owner = {owner}, vault = $v, name = string::concat('Person ', <string>(1000000 + $n)); \
-                     CREATE memory SET owner = {owner}, vault = $v, subject = $p, text = string::concat('fact ', <string>$n), type = 'world'; \
-                     IF $n % 2 = 1 {{ RELATE $p -> relates_to -> type::record('person', string::concat('s', <string>($n - 1))) SET label = 'next_to' }}; \
+                     CREATE memory SET owner = {owner}, vault = $v, subject = $p, text = string::concat('fact ', <string>$n, ' see Person ', <string>(1000000 + $n + 2)), type = 'world'; \
+                     IF $n % 2 = 1 {{ LET $q = type::record('person', string::concat('s', <string>($n - 1))); RELATE $p -> relates_to -> $q SET label = 'next_to' }}; \
                  }};"
             ),
         )
@@ -338,6 +468,16 @@ async fn scale_fifty_thousand_entities() {
     let t = std::time::Instant::now();
     let checks = health::compute(&org, &eunomia_backend::rid::parse(&vault).unwrap()).await.unwrap();
     let peak = std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with("VmHWM")).unwrap().to_string();
-    println!("SCALE job: {:?}; thin={} no_links={} examples={}; {peak}", t.elapsed(), checks.thin.total, checks.no_links.total, checks.thin.examples.len());
+    let (missing, dups) = (checks.missing_link.as_ref().unwrap(), checks.likely_duplicate.as_ref().unwrap());
+    println!(
+        "SCALE job: {:?}; thin={} no_links={} missing_link={} (capped {}) duplicates={}; {peak}",
+        t.elapsed(),
+        checks.thin.total,
+        checks.no_links.total,
+        missing.total,
+        missing.capped,
+        dups.total
+    );
+    assert!(missing.capped && missing.total == 10_000, "the missing-link check stops at its cap");
     assert_eq!(checks.thin.total + checks.no_links.total, 0, "every entity has a link");
 }

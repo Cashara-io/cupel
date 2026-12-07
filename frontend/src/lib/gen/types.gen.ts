@@ -1325,6 +1325,26 @@ export type DocumentOut = {
     vault: string;
 };
 
+export type DuplicateCheck = {
+    /**
+     * The check stopped at 10,000 pairs: there may be more.
+     */
+    capped: boolean;
+    examples: Array<DuplicateExample>;
+    /**
+     * Pairs found, less the examples dropped since (an entity gone).
+     */
+    total: number;
+};
+
+/**
+ * Two entities of one kind that are probably the same thing; `left` has the smaller id.
+ */
+export type DuplicateExample = {
+    left: PairEntity;
+    right: PairEntity;
+};
+
 export type EnabledBody = {
     /**
      * `false` switches AI off for the whole organisation: no model is called for its content with any key,
@@ -1651,6 +1671,17 @@ export type ExtensionWithSecret = {
 };
 
 /**
+ * The fact a missing link was found in, as it is now.
+ */
+export type FactRef = {
+    id: string;
+    /**
+     * Untrusted text: written by anyone who could write to the space, or extracted from a document.
+     */
+    text: string;
+};
+
+/**
  * One field of one record type, from a sample.
  */
 export type FieldProfile = {
@@ -1799,6 +1830,8 @@ export type HealthReport = {
      * When the checks ran (RFC 3339).
      */
     computed_at?: string | null;
+    likely_duplicate?: null | DuplicateCheck;
+    missing_link?: null | MissingLinkCheck;
     no_links?: null | EntityCheck;
     ontology_seq?: number | null;
     status: HealthStatus;
@@ -2666,6 +2699,34 @@ export type MfaStatus = {
     unreadable: boolean;
 };
 
+export type MissingLinkCheck = {
+    /**
+     * The check stopped at 10,000 pairs: there may be more.
+     */
+    capped: boolean;
+    /**
+     * The first 200 in catalogue order of the fact's subject, as they are now.
+     */
+    examples: Array<MissingLinkExample>;
+    /**
+     * Names left out because facts of more than 50 different subjects use them: a common word, not a reference.
+     */
+    skipped_names: number;
+    /**
+     * Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run).
+     */
+    total: number;
+};
+
+/**
+ * A fact on `from` that names `to`, which `from` is not linked to.
+ */
+export type MissingLinkExample = {
+    fact: FactRef;
+    from: PairEntity;
+    to: PairEntity;
+};
+
 export type ModelsOut = {
     /**
      * Null on success.
@@ -2984,6 +3045,19 @@ export type OwnerAvailability = {
  * `reason`) and for the error creating or resending a claim answers with.
  */
 export type OwnerBlock = 'reserved' | 'has_account' | 'pending_claim';
+
+/**
+ * An entity named in a pair, as it is now, with its visible aliases.
+ */
+export type PairEntity = {
+    /**
+     * The aliases a person set (never the internal merge redirects).
+     */
+    aliases: Array<string>;
+    id: string;
+    kind: string;
+    name: string;
+};
 
 export type PatchBody = {
     description?: string | null;

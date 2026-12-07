@@ -17,8 +17,13 @@
 //!   old, or 5 or more facts and no observation. Skipped, with a note, when no active member of the space
 //!   has a chat model (nothing then builds summaries).
 //! - Structural: `vault_check`'s four categories as four named sub-results (record ids, not entity ids).
+//! - Missing link (#272): a fact whose text names another entity its subject is not linked to.
+//! - Likely duplicate (#272): two entities of one kind that read as the same thing by name or alias.
+//!   Both text checks are in [`pairs`]; they consider only `person`, `organisation`, `location` and
+//!   custom kinds. The job holds ids, names, aliases and at most 10,000 pairs per check; never whole rows
+//!   or all the facts.
 //!
-//! **Adding a check** (#272 and #276 do): compute it in [`Tally::page`] (one more batched query per page
+//! **Adding a check**: compute it in [`Tally::page`] (one more batched query per page
 //! if it needs one), store its result as a new `Option` field of [`StoredChecks`] (the `checks` column is
 //! a free-form object, so no migration), mirror it in [`HealthReport`], and add its row to
 //! `SpaceDetail.tsx`. [`due`] re-checks a space when one of its two counters moves, so a check that
@@ -32,6 +37,7 @@ use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::authz::{self, Action};
 use crate::embeddings::service as embeddings;
+use crate::entities::merge_alias;
 use crate::entities::service::ENTITY_TABLES;
 use crate::error::AppResult;
 use crate::integrity;
@@ -39,6 +45,9 @@ use crate::pool::OrgDb;
 use crate::rid::RecordIdExt;
 use crate::state::OrgState;
 use crate::store;
+
+pub mod pairs;
+use pairs::{Directory, Entry, Matcher, MissingLinkScan};
 
 /// The tenant schema this report needs. An org below it has no table to read or write: the report is "pending".
 pub const SCHEMA_VERSION: i64 = 47;
@@ -91,13 +100,50 @@ pub struct StoredStructural {
     pub change_log: StoredChangeLog,
 }
 
-/// Every check's result: the `checks` column of the `space_health` row.
+/// A fact that names an entity its subject is not linked to: ids only.
+#[derive(Debug, Clone, PartialEq, SurrealValue)]
+pub struct StoredMissing {
+    pub from: RecordId,
+    pub to: RecordId,
+    pub fact: RecordId,
+}
+
+/// The missing-link check: how many pairs (at most 10,000), whether it stopped there, the names left out as
+/// common words, and the first [`EXAMPLES`] in catalogue order of the fact's subject.
+#[derive(Debug, Clone, Default, PartialEq, SurrealValue)]
+pub struct StoredMissingLinks {
+    pub total: i64,
+    pub capped: bool,
+    pub skipped_names: i64,
+    pub examples: Vec<StoredMissing>,
+}
+
+/// Two entities that are probably the same thing, `left` having the smaller id.
+#[derive(Debug, Clone, PartialEq, SurrealValue)]
+pub struct StoredDuplicate {
+    pub left: RecordId,
+    pub right: RecordId,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, SurrealValue)]
+pub struct StoredDuplicates {
+    pub total: i64,
+    pub capped: bool,
+    pub examples: Vec<StoredDuplicate>,
+}
+
+/// Every check's result: the `checks` column of the `space_health` row. The two text checks are optional
+/// so a row written before they existed still reads.
 #[derive(Debug, Clone, Default, PartialEq, SurrealValue)]
 pub struct StoredChecks {
     pub thin: StoredCheck,
     pub no_links: StoredCheck,
     pub stuck_summary: StoredCheck,
     pub structural: StoredStructural,
+    #[surreal(default)]
+    pub missing_link: Option<StoredMissingLinks>,
+    #[surreal(default)]
+    pub likely_duplicate: Option<StoredDuplicates>,
 }
 
 #[derive(Debug, Clone, SurrealValue)]
@@ -170,10 +216,15 @@ struct Tally {
     thin: Counter,
     no_links: Counter,
     stuck: Counter,
+    /// The considered entities (catalogue order) and what finds their names in a fact.
+    dir: Directory,
+    matcher: Matcher,
+    missing: MissingLinkScan,
 }
 
 #[derive(serde::Deserialize, SurrealValue)]
 struct FactRow {
+    id: RecordId,
     subject: Option<RecordId>,
     vault: Option<RecordId>,
     #[serde(rename = "type")]
@@ -185,6 +236,9 @@ struct FactRow {
     #[serde(default)]
     #[surreal(default)]
     at: Option<Datetime>,
+    #[serde(default)]
+    #[surreal(default)]
+    text: Option<String>,
 }
 
 #[derive(serde::Deserialize, SurrealValue)]
@@ -208,14 +262,17 @@ struct EdgeRow {
 }
 
 impl Tally {
-    fn new(chat: bool) -> Self {
-        Tally { now: Utc::now(), chat, thin: Counter::default(), no_links: Counter::default(), stuck: Counter::default() }
+    fn new(chat: bool, dir: Directory) -> Self {
+        let matcher = Matcher::build(&dir);
+        Tally { now: Utc::now(), chat, thin: Counter::default(), no_links: Counter::default(), stuck: Counter::default(), dir, matcher, missing: MissingLinkScan::default() }
     }
 
     /// One page of entities: one batched query each for facts, properties and relations, counted in memory.
     async fn page(&mut self, db: &OrgDb, vault: &RecordId, ids: &[RecordId], approved: &HashSet<String>) -> AppResult<()> {
         let mut signals: HashMap<String, Signals> = ids.iter().map(|i| (i.to_string(), Signals::default())).collect();
 
+        // the facts whose text may name another entity: (subject's rank, fact, when, text)
+        let mut mentioning: Vec<(usize, RecordId, Option<DateTime<Utc>>, String)> = Vec::new();
         let facts: Vec<FactRow> = store::health::FACTS.on(db).bind(("ids", ids.to_vec())).await?.take(0)?;
         for f in facts {
             let (Some(subject), Some(v)) = (f.subject, f.vault) else { continue };
@@ -227,8 +284,12 @@ impl Tally {
                 s.observation = Some(s.observation.unwrap_or(false) || f.status.as_deref() == Some("stale"));
             } else if is_fact(&f.kind, f.status.as_deref()) {
                 s.facts += 1;
-                if let Some(at) = f.at.map(Datetime::into_inner) {
+                let at = f.at.map(Datetime::into_inner);
+                if let Some(at) = at {
                     s.newest_fact = Some(s.newest_fact.map_or(at, |t| t.max(at)));
+                }
+                if let (Some(rank), Some(text), false) = (self.dir.rank(&subject), f.text, self.matcher.is_empty()) {
+                    mentioning.push((rank, f.id, at, text));
                 }
             }
         }
@@ -244,11 +305,20 @@ impl Tally {
         }
 
         let edges: Vec<EdgeRow> = store::health::RELATIONS.on(db).bind(("ids", ids.to_vec())).await?.take(1)?;
+        let mut linked: HashSet<(usize, usize)> = HashSet::new();
         for e in edges.iter().filter(|e| e.iv.as_ref() == Some(vault) && e.ov.as_ref() == Some(vault)) {
             for end in [&e.from, &e.out] {
                 if let Some(s) = signals.get_mut(&end.to_string()) {
                     s.links += 1;
                 }
+            }
+            if let (Some(a), Some(b)) = (self.dir.rank(&e.from), self.dir.rank(&e.out)) {
+                linked.insert(pairs::ordered(a, b)); // a link in either direction
+            }
+        }
+        for (subject, fact, at, text) in mentioning {
+            for mention in self.matcher.mentions(&text) {
+                self.missing.add(subject, &fact, at, mention, &linked);
             }
         }
 
@@ -272,11 +342,37 @@ impl Tally {
 struct NameRow {
     id: RecordId,
     name: String,
+    #[serde(default)]
+    #[surreal(default)]
+    aliases: Vec<String>,
+}
+
+/// What a walk hands each page to: the directory of considered entities (first pass), or the checks (second).
+enum Sink<'a> {
+    Directory(&'a mut Directory),
+    Checks { tally: &'a mut Tally, approved: &'a HashSet<String> },
+}
+
+impl Sink<'_> {
+    async fn page(&mut self, db: &OrgDb, vault: &RecordId, kind: &str, rows: Vec<NameRow>) -> AppResult<()> {
+        match self {
+            Sink::Directory(dir) => {
+                for r in rows {
+                    dir.push(Entry::new(r.id, kind, &r.name, &merge_alias::visible(&r.aliases)));
+                }
+                Ok(())
+            }
+            Sink::Checks { tally, approved } => {
+                let ids: Vec<RecordId> = rows.into_iter().map(|r| r.id).collect();
+                tally.page(db, vault, &ids, approved).await
+            }
+        }
+    }
 }
 
 /// Walks one entity table (or one kind of the custom table) a page at a time, in name order, handing each
-/// page to the tally. Names are unique per space and table, so `name > last` resumes exactly.
-async fn walk(db: &OrgDb, vault: &RecordId, table: &str, kind: Option<&str>, approved: &HashSet<String>, tally: &mut Tally) -> AppResult<()> {
+/// page to the sink. Names are unique per space and table, so `name > last` resumes exactly.
+async fn walk(db: &OrgDb, vault: &RecordId, table: &str, kind: Option<&str>, sink: &mut Sink<'_>) -> AppResult<()> {
     let Some((first, after)) = store::health::pages(table) else { return Ok(()) };
     let mut cursor: Option<String> = None;
     loop {
@@ -291,29 +387,35 @@ async fn walk(db: &OrgDb, vault: &RecordId, table: &str, kind: Option<&str>, app
         };
         let rows: Vec<NameRow> = q.await?.take(0)?;
         let full = rows.len() >= PAGE;
+        let last = rows.last().map(|r| r.name.clone());
         if !rows.is_empty() {
-            let ids: Vec<RecordId> = rows.iter().map(|r| r.id.clone()).collect();
-            tally.page(db, vault, &ids, approved).await?;
+            sink.page(db, vault, kind.unwrap_or(table), rows).await?;
         }
-        match (full, rows.last()) {
-            (true, Some(last)) => cursor = Some(last.name.clone()),
+        match (full, last) {
+            (true, Some(last)) => cursor = Some(last),
             _ => return Ok(()),
         }
     }
 }
 
-/// Every entity of the space in catalogue order: `ENTITY_TABLES` order, then name; in the custom table, kind then name.
-async fn walk_space(db: &OrgDb, vault: &RecordId, approved: &HashSet<String>, tally: &mut Tally) -> AppResult<()> {
+/// The tables the two text checks consider: not the code entities.
+const CONSIDERED: &[&str] = &["person", "organisation", "location", "entity"];
+
+/// Every entity of `tables` in the space in catalogue order: `ENTITY_TABLES` order, then name; in the custom table, kind then name.
+async fn walk_space(db: &OrgDb, vault: &RecordId, only_considered: bool, sink: &mut Sink<'_>) -> AppResult<()> {
     for table in ENTITY_TABLES {
+        if only_considered && !CONSIDERED.contains(table) {
+            continue;
+        }
         if *table != "entity" {
-            walk(db, vault, table, None, approved, tally).await?;
+            walk(db, vault, table, None, sink).await?;
             continue;
         }
         let mut kind = String::new();
         loop {
             let mut res = store::health::NEXT_KIND.on(db).bind(("vault", vault.clone())).bind(("kind", kind.clone())).await?;
             let Some(next) = res.take::<Vec<String>>(0)?.into_iter().next() else { break };
-            walk(db, vault, table, Some(&next), approved, tally).await?;
+            walk(db, vault, table, Some(&next), sink).await?;
             kind = next;
         }
     }
@@ -458,15 +560,38 @@ pub async fn compute(state: &OrgState, vault: &RecordId) -> AppResult<StoredChec
         .iter()
         .map(|r| r.to_string())
         .collect();
-    let mut tally = Tally::new(chat);
-    walk_space(db, vault, &approved, &mut tally).await?;
+    // first pass: who the text checks consider, then the duplicates, which need no facts
+    let mut dir = Directory::default();
+    walk_space(db, vault, true, &mut Sink::Directory(&mut dir)).await?;
+    let dups = pairs::likely_duplicates(&dir, EXAMPLES);
+    let duplicates = StoredDuplicates {
+        total: dups.total,
+        capped: dups.capped,
+        examples: dups.pairs.iter().map(|(l, r)| StoredDuplicate { left: dir.entry(*l).id.clone(), right: dir.entry(*r).id.clone() }).collect(),
+    };
+    // second pass: every entity, page by page; each page's facts are matched against the directory
+    let mut tally = Tally::new(chat, dir);
+    walk_space(db, vault, false, &mut Sink::Checks { tally: &mut tally, approved: &approved }).await?;
     let note = (!chat).then(|| NO_CHAT_NOTE.to_string());
     let check = |c: Counter, note: Option<String>| StoredCheck { total: c.total, examples: c.examples, note };
+    let missing = tally.missing.finish(EXAMPLES);
+    let missing_link = StoredMissingLinks {
+        total: missing.total,
+        capped: missing.capped,
+        skipped_names: missing.skipped_names,
+        examples: missing
+            .found
+            .iter()
+            .map(|f| StoredMissing { from: tally.dir.entry(f.from).id.clone(), to: tally.dir.entry(f.to).id.clone(), fact: f.fact.clone() })
+            .collect(),
+    };
     Ok(StoredChecks {
         thin: check(tally.thin, None),
         no_links: check(tally.no_links, None),
         stuck_summary: check(tally.stuck, note),
         structural: structural(db, vault).await?,
+        missing_link: Some(missing_link),
+        likely_duplicate: Some(duplicates),
     })
 }
 
@@ -545,6 +670,60 @@ pub struct StructuralChecks {
     pub change_log: ChangeLogCheck,
 }
 
+/// An entity named in a pair, as it is now, with its visible aliases.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PairEntity {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    /// The aliases a person set (never the internal merge redirects).
+    pub aliases: Vec<String>,
+}
+
+/// The fact a missing link was found in, as it is now.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct FactRef {
+    pub id: String,
+    /// Untrusted text: written by anyone who could write to the space, or extracted from a document.
+    pub text: String,
+}
+
+/// A fact on `from` that names `to`, which `from` is not linked to.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct MissingLinkExample {
+    pub from: PairEntity,
+    pub to: PairEntity,
+    pub fact: FactRef,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct MissingLinkCheck {
+    /// Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run).
+    pub total: i64,
+    /// The check stopped at 10,000 pairs: there may be more.
+    pub capped: bool,
+    /// Names left out because facts of more than 50 different subjects use them: a common word, not a reference.
+    pub skipped_names: i64,
+    /// The first 200 in catalogue order of the fact's subject, as they are now.
+    pub examples: Vec<MissingLinkExample>,
+}
+
+/// Two entities of one kind that are probably the same thing; `left` has the smaller id.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DuplicateExample {
+    pub left: PairEntity,
+    pub right: PairEntity,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct DuplicateCheck {
+    /// Pairs found, less the examples dropped since (an entity gone).
+    pub total: i64,
+    /// The check stopped at 10,000 pairs: there may be more.
+    pub capped: bool,
+    pub examples: Vec<DuplicateExample>,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
@@ -575,6 +754,12 @@ pub struct HealthReport {
     pub stuck_summary: Option<EntityCheck>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structural: Option<StructuralChecks>,
+    /// Facts that name an entity their subject is not linked to (a report from before this check has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_link: Option<MissingLinkCheck>,
+    /// Entities of one kind that are probably the same thing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likely_duplicate: Option<DuplicateCheck>,
 }
 
 impl HealthReport {
@@ -589,6 +774,8 @@ impl HealthReport {
             no_links: None,
             stuck_summary: None,
             structural: None,
+            missing_link: None,
+            likely_duplicate: None,
         }
     }
 }
@@ -599,6 +786,80 @@ struct NamedRow {
     name: String,
     #[surreal(default)]
     kind: Option<String>,
+    #[surreal(default)]
+    aliases: Vec<String>,
+}
+
+#[derive(SurrealValue)]
+struct FactTextRow {
+    id: RecordId,
+    #[surreal(default)]
+    text: Option<String>,
+    #[surreal(default)]
+    status: Option<String>,
+}
+
+/// Both text checks as they are now: each example's entities, aliases and fact text from current rows in
+/// batched queries, and an example dropped when an entity or the fact is gone or the pair is now linked.
+async fn fill_pairs(
+    db: &OrgDb,
+    vault: &RecordId,
+    missing: Option<StoredMissingLinks>,
+    duplicates: Option<StoredDuplicates>,
+    names: &HashMap<String, Named>,
+) -> AppResult<(Option<MissingLinkCheck>, Option<DuplicateCheck>)> {
+    let fact_ids: Vec<RecordId> = missing.iter().flat_map(|m| m.examples.iter().map(|e| e.fact.clone())).collect();
+    let mut facts: HashMap<String, String> = HashMap::new();
+    if !fact_ids.is_empty() {
+        let rows: Vec<FactTextRow> = store::health::FACT_TEXTS.on(db).bind(("ids", fact_ids)).bind(("vault", vault.clone())).await?.take(0)?;
+        for r in rows.into_iter().filter(|r| r.status.as_deref() != Some("superseded")) {
+            if let Some(text) = r.text {
+                facts.insert(r.id.to_string(), text);
+            }
+        }
+    }
+    // the pairs the run found that are linked now: one batched read of the relations of the missing-link ends
+    let mut linked: HashSet<(String, String)> = HashSet::new();
+    if let Some(m) = &missing {
+        let ends: Vec<RecordId> = m.examples.iter().flat_map(|e| [e.from.clone(), e.to.clone()]).collect();
+        if !ends.is_empty() {
+            let edges: Vec<EdgeRow> = store::health::RELATIONS.on(db).bind(("ids", ends)).await?.take(1)?;
+            for e in edges {
+                let (a, b) = (e.from.to_string(), e.out.to_string());
+                linked.insert(if a <= b { (a, b) } else { (b, a) });
+            }
+        }
+    }
+    let entity = |id: &RecordId| names.get(&id.to_string()).map(|n| PairEntity { id: id.to_string(), name: n.name.clone(), kind: n.kind.clone(), aliases: n.aliases.clone() });
+    let missing = missing.map(|m| {
+        let examples: Vec<MissingLinkExample> = m
+            .examples
+            .iter()
+            .filter_map(|e| {
+                let (a, b) = (e.from.to_string(), e.to.to_string());
+                if linked.contains(&if a <= b { (a, b) } else { (b, a) }) {
+                    return None;
+                }
+                Some(MissingLinkExample { from: entity(&e.from)?, to: entity(&e.to)?, fact: FactRef { id: e.fact.to_string(), text: facts.get(&e.fact.to_string())?.clone() } })
+            })
+            .collect();
+        let dropped = m.examples.len() - examples.len();
+        MissingLinkCheck { total: (m.total - dropped as i64).max(0), capped: m.capped, skipped_names: m.skipped_names, examples }
+    });
+    let duplicates = duplicates.map(|d| {
+        let examples: Vec<DuplicateExample> =
+            d.examples.iter().filter_map(|e| Some(DuplicateExample { left: entity(&e.left)?, right: entity(&e.right)? })).collect();
+        let dropped = d.examples.len() - examples.len();
+        DuplicateCheck { total: (d.total - dropped as i64).max(0), capped: d.capped, examples }
+    });
+    Ok((missing, duplicates))
+}
+
+/// An entity as it is now.
+struct Named {
+    name: String,
+    kind: String,
+    aliases: Vec<String>,
 }
 
 /// The stored report of `vault` as `user` (any member: it names only what they can already read). Never
@@ -612,21 +873,29 @@ pub async fn read(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppResult<He
         return Ok(HealthReport::pending());
     };
     let c = row.checks;
-    let wanted: Vec<RecordId> = [&c.thin, &c.no_links, &c.stuck_summary].iter().flat_map(|k| k.examples.iter().cloned()).collect();
-    let mut names: HashMap<String, (String, String)> = HashMap::new();
+    // every entity any example names, once each (keyed by its string: a record id is not a good hash key)
+    let mut wanted: HashMap<String, RecordId> = HashMap::new();
+    let named = [&c.thin, &c.no_links, &c.stuck_summary].into_iter().flat_map(|k| k.examples.iter().cloned());
+    let in_missing = c.missing_link.iter().flat_map(|m| m.examples.iter().flat_map(|e| [e.from.clone(), e.to.clone()]));
+    let in_duplicates = c.likely_duplicate.iter().flat_map(|d| d.examples.iter().flat_map(|e| [e.left.clone(), e.right.clone()]));
+    for id in named.chain(in_missing).chain(in_duplicates) {
+        wanted.insert(id.to_string(), id);
+    }
+    let mut names: HashMap<String, Named> = HashMap::new();
     if !wanted.is_empty() {
-        let found: Vec<NamedRow> = store::health::NAMES.on(db).bind(("ids", wanted)).bind(("vault", vault.clone())).await?.take(0)?;
+        let found: Vec<NamedRow> = store::health::NAMES.on(db).bind(("ids", wanted.into_values().collect::<Vec<_>>())).bind(("vault", vault.clone())).await?.take(0)?;
         for n in found {
             let kind = n.kind.clone().unwrap_or_else(|| n.id.table().to_string());
-            names.insert(n.id.to_string(), (n.name, kind));
+            names.insert(n.id.to_string(), Named { name: n.name, kind, aliases: merge_alias::visible(&n.aliases) });
         }
     }
+    let (missing_link, likely_duplicate) = fill_pairs(db, vault, c.missing_link, c.likely_duplicate, &names).await?;
     let entities = |k: StoredCheck| EntityCheck {
         total: k.total,
         examples: k
             .examples
             .iter()
-            .filter_map(|id| names.get(&id.to_string()).map(|(name, kind)| ExampleEntity { id: id.to_string(), name: name.clone(), kind: kind.clone() }))
+            .filter_map(|id| names.get(&id.to_string()).map(|n| ExampleEntity { id: id.to_string(), name: n.name.clone(), kind: n.kind.clone() }))
             .collect(),
         note: k.note,
     };
@@ -647,6 +916,8 @@ pub async fn read(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppResult<He
             dangling_relations: recs(s.dangling_relations),
             change_log: ChangeLogCheck { count: s.change_log.count, behind: s.change_log.behind, top: s.change_log.top, counter: s.change_log.counter },
         }),
+        missing_link,
+        likely_duplicate,
     })
 }
 
