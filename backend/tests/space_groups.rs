@@ -189,7 +189,7 @@ async fn unset_means_groups_change_nothing() {
 }
 
 #[tokio::test]
-async fn a_group_that_is_not_listed_or_a_claim_that_is_missing_changes_nothing() {
+async fn unlisted_or_unknown_groups_change_nothing_and_an_absent_claim_means_none() {
     let app = app_spaces().await;
     let (alice, _alice_cookie, _bob) = world(&app).await;
     shared(&app, &alice, "Systems").await;
@@ -209,11 +209,18 @@ async fn a_group_that_is_not_listed_or_a_claim_that_is_missing_changes_nothing()
     app.idp.behave(Behavior { sub: "bob-sub".into(), email: Some("bob@example.test".into()), extra: vec![("_claim_names".into(), json!({"groups": "src1"}))], ..Default::default() });
     expect_signed_in(&app.sign_in().await);
     assert_eq!(bob_shared(&app).await.len(), 1, "an unknown reading removes nothing");
-    // and no claim at all is the same
+    // no claim in the ID token and a userinfo answer that can't be trusted (the mock's default names no subject) is
+    // unknown too
     app.idp.behave(Behavior { sub: "bob-sub".into(), email: Some("bob@example.test".into()), ..Default::default() });
     expect_signed_in(&app.sign_in().await);
     assert_eq!(bob_shared(&app).await.len(), 1);
     assert_eq!(events(&app).await.len(), 1, "only the one add");
+
+    // no claim in the ID token, and userinfo answers for him without one either: he is in no groups
+    app.idp.inner.lock().unwrap().userinfo = Some(json!({ "sub": "bob-sub" }));
+    expect_signed_in(&app.sign_in().await);
+    assert!(bob_shared(&app).await.is_empty(), "an absent claim means in no groups");
+    assert_eq!(events(&app).await.len(), 2, "the add and its removal");
 }
 
 #[tokio::test]
