@@ -76,6 +76,31 @@ async fn the_skills_as_resources_switch_is_a_browser_owners() {
     assert!(vaults["results"].as_array().unwrap().iter().any(|v| v["id"] == team.as_str() && v["skills_as_resources"] == true), "{vaults}");
 }
 
+/// #273: `export.zip` is a GET that needs the admin scope (not memory:read), an owner and a real id.
+#[tokio::test]
+async fn the_export_route_needs_the_admin_scope_and_a_vault_that_is_there() {
+    use eunomia_backend::models_user::create_api_token_with;
+    use eunomia_backend::scopes;
+    let app = TestApp::new().await;
+    let team = app.tool("vault_create", json!({"name": "Team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    let path = format!("/api/vaults/{team}/export.zip");
+    let (status, _) = app.http("GET", &path, None, false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // read and write memory, but not vaults:admin: refused by the gate before the handler runs
+    let reader = create_api_token_with(app.control(), &app.user.id, "r", &[scopes::MEMORY_READ.to_string(), scopes::MEMORY_WRITE.to_string()], None, None).await.unwrap().token;
+    let ((status, body), _) = http(&app.router, "GET", &path, None, Some(&reader), None).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("auth.scope")), "{body}");
+    // the same token still reads the space's other GET routes
+    let ((status, _), _) = http(&app.router, "GET", &format!("/api/vaults/{team}/members"), None, Some(&reader), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.http("GET", &path, None, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.http("GET", "/api/vaults/not-a-vault/export.zip", None, true).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::NOT_FOUND, Some("vault.not_found")), "{body}");
+    let (status, _) = app.http("POST", &path, None, true).await;
+    assert!(status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND, "{status}");
+}
+
 #[tokio::test]
 async fn protected_routes_return_401_without_auth() {
     let app = TestApp::new().await;

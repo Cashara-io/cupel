@@ -10424,6 +10424,56 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/export.zip": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Download the space as markdown files (owner)",
+        "description": "A zip of `README.md`, `index.md` and one page per entity under `entities/`. The download is plain files: anyone who has them can read everything in the space. Owner only, with the `vaults:admin` scope.",
+        "operationId": "exportVaultMarkdown",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ZIP of markdown files",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/integrity": {
       "get": {
         "tags": [

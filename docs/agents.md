@@ -639,6 +639,37 @@ return `skills_as_resources`.
   then the body. A space with the switch off, a skill a member saved, a name that breaks the rules above
   and a missing skill all answer with the same `-32002`.
 
+#### Export a space as markdown files
+
+`GET /api/vaults/<id>/export.zip` downloads a space as a zip of plain files you can read, diff and keep
+in git. In the web app it is **Download as markdown** in the space's panel, behind a confirmation: the
+download is plain files, and anyone you give it to can read everything in the space.
+
+- **Who.** An owner of the space, with the `vaults:admin` scope (a session, or a token that has it).
+  A member who is not an owner, someone who is not a member, and a token without the scope all get a
+  refusal that names neither the space nor its id. Owner-only is a policy about files leaving Cupel, not a
+  boundary: a member can already read every page and copy the space.
+- **Contents.** `README.md` (when it was made, the space's name, how many entities, what is left out),
+  `index.md` (every entity, grouped by kind, one line each) and `entities/{table}/{key}.md`, the same page
+  an MCP client reads at `cupel://vaults/<vault_key>/entities/{table}/{key}.md`, with each relation link
+  rewritten to a relative path inside the archive. A relation to something that is not in the archive is
+  plain text. Entries use the same percent-encoding as the page URIs; an entity whose key would decode to
+  something with a `/` in it, or to `.` or `..`, is left out and the README says how many.
+- **Left out.** Source records, uploaded documents, chat, settings, and superseded facts beyond the 200
+  most recent a page lists.
+- **Consistency.** One pass over the space lists the entities first; a page is then loaded, rendered and
+  dropped 200 entities at a time. Each page is consistent, the archive is not a snapshot of the whole space:
+  an entity made after the list is left out, and one deleted before its page is loaded is a one-line page
+  ("This entry changed while the export was being made.") so its links still resolve.
+- **The download.** The archive is built into a temporary file (stored, not compressed) before the first
+  byte is sent, then streamed in 64 KiB pieces and deleted when the response ends or the client goes away.
+  The file is named `cupel-space-{vault_key}.zip`, never by the space's name, and the response is
+  `Cache-Control: no-store`. If the server cannot write the file (its disk is full) the answer is
+  `export.storage_full` (507), nothing is sent and no temporary file is left. The web app's proxy cuts a
+  request off at 960 seconds.
+- **Audit.** One `vault.export_markdown` event per archive built (the space and who asked), written before
+  the first byte is sent whether or not the download then completes. A refused request writes none.
+
 Known gap: `vault_clone` and `vault_merge` do not copy skills yet, and there is no page for them in the
 web app.
 

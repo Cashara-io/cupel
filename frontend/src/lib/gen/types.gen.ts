@@ -9790,6 +9790,33 @@ export type CloneVaultResponses = {
 
 export type CloneVaultResponse = CloneVaultResponses[keyof CloneVaultResponses];
 
+export type ExportVaultMarkdownData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/export.zip';
+};
+
+export type ExportVaultMarkdownErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ExportVaultMarkdownError = ExportVaultMarkdownErrors[keyof ExportVaultMarkdownErrors];
+
+export type ExportVaultMarkdownResponses = {
+    /**
+     * ZIP of markdown files
+     */
+    200: Blob | File;
+};
+
+export type ExportVaultMarkdownResponse = ExportVaultMarkdownResponses[keyof ExportVaultMarkdownResponses];
+
 export type CheckVaultIntegrityData = {
     body?: never;
     path: {

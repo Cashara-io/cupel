@@ -265,6 +265,12 @@ async fn entities_and_vaults(app: &TestApp) -> Value {
                     .await.unwrap().check().unwrap();
             }
         }
+        // the export's batched page loader: one lookup of rows per entity table
+        {
+            let ids: Vec<surrealdb::types::RecordId> = eunomia_backend::entities::service::ENTITY_TABLES.iter().map(|t| surrealdb::types::RecordId::new(*t, "absent")).collect();
+            let loaded = eunomia_backend::entities::service::load_entity_pages(&db, &vault, &ids, &std::collections::HashMap::new()).await.unwrap();
+            assert!(loaded.iter().all(|(_, page)| page.is_none()));
+        }
         let person = app.tool("memory_write", json!({"subject_name": "Thing person", "subject_kind": "person", "text": "a person fact"})).await["entity"]["id"].as_str().unwrap().to_string();
         let custom = app.tool("memory_write", json!({"subject_name": "Thing db", "subject_kind": "db", "text": "a db fact"})).await["entity"]["id"].as_str().unwrap().to_string();
         let related = app.tool("entity_relate", json!({"from_id": person, "to_id": custom, "label": "reads"})).await;

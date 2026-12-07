@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/vaults/merge", post(merge_vaults))
         .route("/vaults/{vault_id}", patch(rename_vault).delete(delete_vault))
         .route("/vaults/{vault_id}/clone", post(clone_vault))
+        .route("/vaults/{vault_id}/export.zip", get(export_vault))
         .route("/vaults/{vault_id}/skills-as-resources", post(set_skills_as_resources))
         .route("/vaults/{vault_id}/members", get(list_members).post(invite_member))
         .route("/vaults/{vault_id}/members/{email}", axum::routing::delete(remove_member))
@@ -520,8 +521,33 @@ async fn set_skills_as_resources(State(state): State<AppState>, user: User, Path
     Ok(Json(SkillsAsResourcesOut { on }))
 }
 
+#[utoipa::path(
+    operation_id = "exportVaultMarkdown",
+    get,
+    path = "/api/vaults/{vault_id}/export.zip",
+    tag = "vaults",
+    summary = "Download the space as markdown files (owner)",
+    description = "A zip of `README.md`, `index.md` and one page per entity under `entities/`. The download is plain files: anyone who has them can read everything in the space. Owner only, with the `vaults:admin` scope.",
+    params(("vault_id" = String, Path)),
+    responses((status = 200, description = "ZIP of markdown files", body = String, content_type = "application/zip"), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn export_vault(State(state): State<AppState>, user: User, Path(vault_id): Path<String>) -> AppResult<axum::response::Response> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    let (file, _) = service::export_markdown(&state.db, &state.control, &user.id, &rid).await?;
+    let body = crate::vaults::export::stream(file)?;
+    axum::response::Response::builder()
+        .header("content-type", "application/zip")
+        .header("content-disposition", format!("attachment; filename=\"{}\"", crate::vaults::export::file_name(&rid)))
+        .header("cache-control", "no-store")
+        .body(body)
+        .map_err(|_| AppError::internal("Could not stream the export."))
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
+    export_vault,
     set_skills_as_resources,
     list_vaults,
     create_vault,

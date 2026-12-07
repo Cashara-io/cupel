@@ -89,11 +89,17 @@ pub fn index_uri(vault: &RecordId) -> String {
 /// `cupel://vaults/{vault_key}/entities/{table}/{key}.md`, or `None` for an id that is not an entity of
 /// a string key.
 pub fn page_uri(vault: &RecordId, entity: &RecordId) -> Option<String> {
+    Some(format!("{URI_PREFIX}{}/{}", encode_segment(&key_of(vault)), entry_path(entity)?))
+}
+
+/// `entities/{table}/{key}.md`: where an entity's page lives under its space, in a URI or in the
+/// markdown export. `None` for an id that is not an entity of a string key, and for a key
+/// [`decode_segment`] would refuse (`/`, `.`, `..`): such an entity has no readable page and no file.
+pub fn entry_path(entity: &RecordId) -> Option<String> {
     let table = ENTITY_TABLES.iter().find(|t| **t == entity.table())?;
     let key = crate::rid::key_string(entity.key())?;
-    // a key that [`decode_segment`] would refuse (`/`, `.`, `..`) has no readable page
     decode_segment(&encode_segment(&key))?;
-    Some(format!("{URI_PREFIX}{}/entities/{table}/{}.md", encode_segment(&key_of(vault)), encode_segment(&key)))
+    Some(format!("entities/{table}/{}.md", encode_segment(&key)))
 }
 
 fn key_of(id: &RecordId) -> String {
@@ -242,6 +248,12 @@ fn value_text(v: &serde_json::Value) -> String {
 /// The markdown page of one entity: frontmatter, the observation, current facts, superseded history,
 /// links to related entities and properties. Pure; the order is fixed by the data.
 pub fn render_entity_md(page: &EntityPage) -> String {
+    render_entity_md_with(page, &|id| page_uri(&page.vault, id))
+}
+
+/// [`render_entity_md`] with the target of each link to another entity chosen by `link` (its id to a
+/// path or URI, `None` for plain text): the export writes relative file paths.
+pub fn render_entity_md_with(page: &EntityPage, link: &dyn Fn(&RecordId) -> Option<String>) -> String {
     let d = &page.detail;
     let mut out = String::new();
     out.push_str("---\n");
@@ -308,7 +320,7 @@ pub fn render_entity_md(page: &EntityPage) -> String {
             let incoming = r.direction.as_deref() == Some("in");
             let other = if incoming { &r.in_ } else { &r.out_ };
             let target = match page.related.get(other) {
-                Some(rel) => match page_uri(&page.vault, &rel.id) {
+                Some(rel) => match link(&rel.id) {
                     Some(uri) => format!("[{}]({uri})", escape_md(&rel.name)),
                     None => escape_md(&rel.name),
                 },
@@ -391,6 +403,24 @@ struct CatalogueRow {
 /// their descriptions. One keyset query per table touched and one observation query per 500 entities.
 /// Entities whose id has no string key are left out (they have no page URI).
 pub async fn catalogue_page(db: &OrgDb, vault: &RecordId, after: Option<&After>, limit: usize) -> AppResult<Vec<CatalogueEntry>> {
+    Ok(catalogue_scan(db, vault, after, limit).await?.entries)
+}
+
+/// One keyset step through a space's catalogue (see [`catalogue_scan`]).
+pub struct CatalogueScan {
+    /// The entities found that have a page, in catalogue order.
+    pub entries: Vec<CatalogueEntry>,
+    /// Rows the query returned, those without a page included: `limit` means there may be more.
+    pub seen: usize,
+    /// Where the next step starts: the last row the query returned, whether or not it has a page.
+    pub next: Option<After>,
+    /// Rows returned that have no page (no string key, or a key that is not safe in a path).
+    pub unrenderable: usize,
+}
+
+/// [`catalogue_page`] that also says where it stopped, so a walk over the whole space is not cut short
+/// by an entity that has no page. Walk with `after = scan.next` while `scan.seen == limit`.
+pub async fn catalogue_scan(db: &OrgDb, vault: &RecordId, after: Option<&After>, limit: usize) -> AppResult<CatalogueScan> {
     let mut rows: Vec<(usize, CatalogueRow)> = Vec::new();
     for (idx, table) in ENTITY_TABLES.iter().enumerate().skip(after.map_or(0, |a| a.t.min(ENTITY_TABLES.len()))) {
         let need = limit.saturating_sub(rows.len());
@@ -427,7 +457,10 @@ pub async fn catalogue_page(db: &OrgDb, vault: &RecordId, after: Option<&After>,
             rows.extend(page.into_iter().map(|r| (idx, r)));
         }
     }
+    let seen = rows.len();
+    let next = rows.last().map(|(idx, r)| After { t: *idx, k: if r.id.table() == CUSTOM_TABLE { r.kind.clone().unwrap_or_default() } else { String::new() }, n: r.name.clone() });
     rows.retain(|(_, r)| page_uri(vault, &r.id).is_some());
+    let unrenderable = seen - rows.len();
 
     let mut observations: HashMap<String, Observation> = HashMap::new();
     for chunk in rows.chunks(500) {
@@ -460,14 +493,15 @@ pub async fn catalogue_page(db: &OrgDb, vault: &RecordId, after: Option<&After>,
             }
         }
     }
-    Ok(rows
+    let entries = rows
         .into_iter()
         .map(|(table_idx, r)| {
             let description = describe(observations.get(&r.id.to_string()), &r.summary);
             let kind = r.kind.unwrap_or_else(|| r.id.table().to_string());
             CatalogueEntry { table_idx, id: r.id, kind, name: r.name, description }
         })
-        .collect())
+        .collect();
+    Ok(CatalogueScan { entries, seen, next, unrenderable })
 }
 
 /// How many entities `vault` has across every entity table.
@@ -502,21 +536,30 @@ pub async fn load_index(db: &OrgDb, vault: &RecordId, space_name: &str) -> AppRe
     Ok(IndexPage { vault: vault.clone(), space_name: space_name.to_string(), entries, total })
 }
 
+/// The lines of an index for `entries` (in catalogue order): a heading when the kind changes from
+/// `kind` (the kind of the line before, updated here), then one bullet each linking to `link(entry)`
+/// (an entry with no link is left out). Called once for a whole index or once per chunk of a long one.
+pub fn index_lines(entries: &[CatalogueEntry], kind: &mut Option<String>, link: &dyn Fn(&CatalogueEntry) -> Option<String>) -> String {
+    let mut out = String::new();
+    for e in entries {
+        let Some(target) = link(e) else { continue };
+        if kind.as_deref() != Some(e.kind.as_str()) {
+            out.push_str(&format!("\n## {}\n\n", escape_md(&e.kind)));
+            *kind = Some(e.kind.clone());
+        }
+        let description = if e.description.is_empty() { String::new() } else { format!(": {}", escape_md(&e.description)) };
+        out.push_str(&format!("- [{}]({target}){description}\n", escape_md(&e.name)));
+    }
+    out
+}
+
 /// The markdown index of a space: its entities grouped by kind, each with a description and the URI of
 /// its page, then the total (and a note when more exist than are listed).
 pub fn render_index_md(index: &IndexPage) -> String {
     let space = escape_md(&index.space_name);
     let mut out = format!("# {space}: index\n\nPeople and topics in {space}. Read a page by its URI.\n");
-    let mut kind: Option<&str> = None;
-    for e in &index.entries {
-        if kind != Some(e.kind.as_str()) {
-            out.push_str(&format!("\n## {}\n\n", escape_md(&e.kind)));
-            kind = Some(&e.kind);
-        }
-        let Some(uri) = page_uri(&index.vault, &e.id) else { continue };
-        let description = if e.description.is_empty() { String::new() } else { format!(": {}", escape_md(&e.description)) };
-        out.push_str(&format!("- [{}]({uri}){description}\n", escape_md(&e.name)));
-    }
+    let mut kind = None;
+    out.push_str(&index_lines(&index.entries, &mut kind, &|e| page_uri(&index.vault, &e.id)));
     out.push('\n');
     let word = if index.total == 1 { "entity" } else { "entities" };
     if index.total > index.entries.len() {

@@ -227,6 +227,21 @@ pub const EDGES_IN_IN_VAULT: Stmt =
 pub const MEMORIES_OF: Stmt =
     Stmt::new("entities.memories_of", "SELECT * FROM memory WHERE subject = $id AND vault = $vault ORDER BY created_at DESC");
 
+/// The batched forms of the three reads above, for the markdown export (#273): one query for a page of
+/// entities instead of one per entity.
+/// Not filtered by vault here: with both `subject` and `vault` indexed the planner ANDs the two (reading
+/// every memory of the space), so the caller keeps the rows of its own vault.
+pub const MEMORIES_OF_MANY: Stmt =
+    Stmt::new("entities.memories_of_many", "SELECT * FROM memory WHERE subject IN $ids ORDER BY created_at DESC");
+pub const EDGES_OUT_MANY: Stmt =
+    Stmt::new("entities.edges_out_many", "SELECT * FROM relates_to WHERE in IN $ids AND out.vault = $vault");
+pub const EDGES_IN_MANY: Stmt =
+    Stmt::new("entities.edges_in_many", "SELECT * FROM relates_to WHERE out IN $ids AND in.vault = $vault");
+
+/// The rows of the entities `$ids` that are in `$vault`, by record id. (`WHERE id IN $ids AND vault = $vault`
+/// on the table reads the whole space through the vault index and filters; this reads only the ids.)
+pub const ROWS_BY_IDS: Stmt = Stmt::new("entities.rows_by_ids", "SELECT * FROM $ids WHERE vault = $vault");
+
 pub const EDGES_AMONG: Stmt = Stmt::new(
     "entities.edges_among",
     "SELECT * FROM relates_to WHERE $ids CONTAINS in AND $ids CONTAINS out",
@@ -411,6 +426,10 @@ pub const ALL: &[&Stmt] = &[
     &EDGES_OUT_IN_VAULT,
     &EDGES_IN_IN_VAULT,
     &MEMORIES_OF,
+    &MEMORIES_OF_MANY,
+    &ROWS_BY_IDS,
+    &EDGES_OUT_MANY,
+    &EDGES_IN_MANY,
     &EDGES_AMONG,
     &EDGES_TOUCHING,
     &EDGES_IN_DIRECTION,

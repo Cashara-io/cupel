@@ -65,6 +65,18 @@ export async function downloadSubjectExport(id: string): Promise<void> {
   await saveResponse(res, path, "eunomia-data-export.zip");
 }
 
+/**
+ * Downloads a space as a zip of markdown files (`GET /api/vaults/{id}/export.zip`, an owner's). The file is
+ * built before the first byte is sent, so a big space takes a while to start; the name is the server's
+ * (`cupel-space-{key}.zip`), never the space's own.
+ */
+export async function downloadSpaceMarkdown(vaultId: string): Promise<void> {
+  const path = `/api/vaults/${encodeURIComponent(vaultId)}/export.zip`;
+  const res = await fetch(`${API_URL}${path}`, { credentials: "include", headers: { traceparent: traceparent() } });
+  const named = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1];
+  await saveResponse(res, path, named ?? "cupel-space.zip");
+}
+
 /** Downloads a document's original bytes (`kind: "download"`) or its export manifest with vectors (`"export"`). */
 export async function downloadDocumentFile(id: string, filename: string, kind: "download" | "export"): Promise<void> {
   const path = `/api/documents/${encodeURIComponent(id)}/${kind}`;

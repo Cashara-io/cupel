@@ -106,6 +106,36 @@ test.describe("Skills for AI apps", () => {
   });
 });
 
+test.describe("Download a space as markdown", () => {
+  test("an owner confirms before the zip downloads, and a member does not see the button", async ({ browser }) => {
+    const owner = await newUser(browser, "export-owner");
+    const member = await newUser(browser, "export-member");
+    const vaultName = `Export ${Date.now()}`;
+    await createVaultAndInvite(owner.page, vaultName, member.email);
+
+    // the owner asks, reads the warning, and cancelling downloads nothing
+    await owner.page.getByRole("button", { name: "Download", exact: true }).click();
+    const dialog = owner.page.getByRole("dialog", { name: `Download ${vaultName} as markdown?` });
+    await expect(dialog.getByText("The download is plain files. Anyone you give them to can read everything in this space.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+
+    // confirming saves a zip named by the space's key, not by its name
+    await owner.page.getByRole("button", { name: "Download", exact: true }).click();
+    const [download] = await Promise.all([owner.page.waitForEvent("download"), dialog.getByRole("button", { name: "Download", exact: true }).click()]);
+    expect(download.suggestedFilename()).toMatch(/^cupel-space-[A-Za-z0-9_-]+\.zip$/);
+    expect(download.suggestedFilename()).not.toContain("Export");
+    await expect(dialog).toBeHidden();
+
+    await member.page.goto("/vaults");
+    await member.page.locator(".ledger", { hasText: vaultName }).getByRole("button", { name: "Join", exact: true }).click();
+    await member.page.getByRole("button", { name: new RegExp(`^${vaultName}`) }).click();
+    // the space has loaded for the member (its people are listed), and the owner's button is not there
+    await expect(member.page.getByRole("list", { name: "People in this space" })).toBeVisible();
+    await expect(member.page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
+  });
+});
+
 test.describe("Ontology summary", () => {
   test("a space links to its dedicated twin area", async ({ browser }) => {
     const { page } = await newUser(browser, "kinds");

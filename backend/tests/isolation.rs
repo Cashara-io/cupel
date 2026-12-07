@@ -681,6 +681,15 @@ async fn attack(w: &World, attacker: &Org, victim: &Org, victim_must_stay_unchan
         scan("resources/list", &body, victim, &mut hits);
     }
 
+    // 1c. the victim's space as an export: refused, and the refusal names neither the space nor its id
+    {
+        let (status, body) = raw(&w.router, "GET", &format!("/api/vaults/{}/export.zip", victim.ids.vault), None, Some(&attacker.token), None).await;
+        scan("GET export.zip of the victim's space", &body, victim, &mut hits);
+        assert!(status == 403 || status == 404, "{status} {body}");
+        assert!(!body.contains(&victim.ids.vault) && !body.contains(&eunomia_backend::rid::key_string(eunomia_backend::rid::parse(&victim.ids.vault).unwrap().key()).unwrap()), "{body}");
+        assert!(!body.starts_with("PK"), "an archive of the victim's space went out");
+    }
+
     // 2. every route in the spec
     let spec: Value = serde_json::from_str(&openapi::spec_json()).unwrap();
     let mut routes = 0;
@@ -780,6 +789,10 @@ async fn control_group(w: &World) {
         assert!(audit.contains(&org.canary), "{audit}");
         let (_, tokens) = raw(&w.router, "GET", "/api/auth/tokens", None, Some(&org.token), None).await;
         assert!(tokens.contains(&org.canary), "{tokens}");
+        // the owner's own markdown export is a zip of stored (uncompressed) pages: its canary is in the bytes
+        let (status, export) = raw(&w.router, "GET", &format!("/api/vaults/{}/export.zip", org.ids.vault), None, Some(&org.token), None).await;
+        assert_eq!(status, 200, "{export}");
+        assert!(export.contains(&org.canary), "the owner must find its own canary in its export");
     }
 }
 

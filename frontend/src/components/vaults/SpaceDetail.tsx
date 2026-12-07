@@ -5,7 +5,7 @@ import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 // and sharing it with another Cupel (both folded away), then "Hand over this space" and "Leave or delete" (copy, leave,
 // delete) at the very bottom.
 import { useEffect, useRef, useState } from "react";
-import { CopyIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
+import { CopyIcon, DownloadSimpleIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
 import ErrorLine, { failure, type Failure } from "@/components/ErrorLine";
 import Select from "@/components/Select";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -14,6 +14,7 @@ import Tooltip from "@/components/bits/Tooltip";
 import TransferOwnershipPanel from "@/components/live/TransferOwnershipPanel";
 import PeerSharing from "@/components/PeerSharing";
 import OntologySection from "./OntologySection";
+import { downloadSpaceMarkdown } from "@/lib/api";
 import type { Vault, VaultRole } from "@/lib/types";
 import {
   useCloneVault,
@@ -131,6 +132,9 @@ export default function SpaceDetail({
   const [cloneBusy, setCloneBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [cloned, setCloned] = useState(false);
+  const [exportAsking, setExportAsking] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!cloned) return;
@@ -205,6 +209,19 @@ export default function SpaceDetail({
       setError(failure(e, "Could not copy this space. Try a different name."));
     } finally {
       setCloneBusy(false);
+    }
+  }
+
+  async function doExport() {
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      await downloadSpaceMarkdown(vault.id);
+      setExportAsking(false);
+    } catch (e) {
+      setExportError(failure(e, "Could not make the download. Try again.").message);
+    } finally {
+      setExportBusy(false);
     }
   }
 
@@ -501,6 +518,26 @@ export default function SpaceDetail({
               />
             ))}
 
+          {isOwner && (
+            <OptionRow
+              title="Download as markdown"
+              body="Every person and topic in this space as a plain file, in a zip."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportError(null);
+                    setExportAsking(true);
+                  }}
+                  className="btn btn-ghost btn-sm"
+                >
+                  <DownloadSimpleIcon {...ICON} />
+                  Download
+                </button>
+              }
+            />
+          )}
+
           {canLeave && (
             <OptionRow
               title="Leave this space"
@@ -579,6 +616,17 @@ export default function SpaceDetail({
             you again.
           </p>
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={exportAsking}
+        title={`Download ${vault.name} as markdown?`}
+        confirmLabel="Download"
+        busy={exportBusy}
+        error={exportError}
+        onCancel={() => setExportAsking(false)}
+        onConfirm={doExport}
+      >
+        <p>The download is plain files. Anyone you give them to can read everything in this space.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={removing !== null}

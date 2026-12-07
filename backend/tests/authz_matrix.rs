@@ -262,6 +262,27 @@ async fn authorize_matches_the_role_matrix_for_every_action() {
     .await;
 }
 
+/// #273: downloading a whole space as files is an owner's, by role and by scope. Not a boundary (a member can
+/// read every page), a policy about files leaving Cupel.
+#[tokio::test]
+async fn exporting_a_space_is_an_owners_alone() {
+    common::sys(Box::pin(async {
+        use eunomia_backend::authz::{authorize, Action};
+        let w = world().await;
+        let v = w.vault().await;
+        for who in WHOS {
+            let got = authorize(&w.db, &w.user(who).id, Action::Export, &v).await;
+            assert_eq!(got.is_ok(), who == Owner, "{who:?}");
+            if let Err(e) = got {
+                assert_eq!(e.code.as_str(), "vault.forbidden", "{who:?}");
+            }
+        }
+        assert_eq!(Action::Export.scope(), eunomia_backend::scopes::VAULTS_ADMIN);
+        assert!(Action::ALL.contains(&Action::Export));
+    }))
+    .await;
+}
+
 /// #269: the settings that decide what connected AI apps may load from a space are an owner's.
 #[tokio::test]
 async fn managing_a_spaces_settings_is_an_owners_alone() {

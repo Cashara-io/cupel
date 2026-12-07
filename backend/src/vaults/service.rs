@@ -482,6 +482,27 @@ async fn set_skills_as_resources_inner(db: &OrgDb, user_id: &RecordId, vault_id:
     Ok(on)
 }
 
+/// The space as a zip of markdown files (#273), built into a temporary file that the route streams.
+/// An owner of the space with the `vaults:admin` scope; anyone else, a member included, gets the same
+/// refusal, which names neither the space nor its id, and nothing is recorded. The audit event
+/// `vault.export_markdown` is written once the archive is built, before the first byte is sent.
+pub async fn export_markdown(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId) -> AppResult<(tempfile::NamedTempFile, super::export::Stats)> {
+    authz::authorize(db, user_id, Action::Export, vault_id).await.map_err(|e| {
+        if e.code == ErrorCode::VaultForbidden {
+            AppError::coded(ErrorCode::VaultForbidden, "Only an owner of a space can download it as markdown.")
+        } else {
+            e
+        }
+    })?;
+    let name = match store::get::<VaultFullRow>(db, vault_id).await? {
+        Some(v) => v.name,
+        None => return Err(AppError::coded(ErrorCode::VaultForbidden, "Only an owner of a space can download it as markdown.")),
+    };
+    let (file, stats) = super::export::build(db, vault_id, &name, super::export::Hooks::default()).await?;
+    crate::audit::record_as_caller_detail(control, user_id, "vault.export_markdown", &vault_id.to_string(), "ok", &format!("entities={}", stats.entities)).await;
+    Ok((file, stats))
+}
+
 /// Owner-only. Deletes the vault's documents (their stored files too, first, so a failure leaves the
 /// vault in place to delete again) and memberships; leaves any person/organisation/.../memory
 /// rows already in the vault in place (orphaned-but-inaccessible, same
