@@ -126,7 +126,7 @@ test("a missing link needs a label to link, and the pair is gone once linked", a
   // the label is required: an empty submit says so and sends nothing
   await page.getByRole("button", { name: "Link them" }).click();
   await page.getByRole("button", { name: "Link", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Say how they are related");
+  await expect(page.getByRole("alert").filter({ hasText: "Say how they are related" })).toBeVisible();
   expect(related).toHaveLength(0);
 
   await page.getByPlaceholder("works with, supplies, part of…").fill("works with");

@@ -62,7 +62,7 @@ test("someone who may not undo a tidy-up sees no Undo button, and a failed undo 
   await page.route("**/api/vaults/*/dreams", (route) =>
     route.fulfill({ json: [run({ id: "dream_run:bbb", can_undo: false }), run({ id: "dream_run:ccc", changes: 0 })] }),
   );
-  await page.route("**/api/vaults/*/dreams/*/undo", (route) => route.fulfill({ status: 400, json: { error: "This dream was already undone.", code: "validation.invalid" } }));
+  await page.route("**/api/vaults/*/dreams/*/undo", (route) => route.fulfill({ status: 400, json: { detail: "This dream was already undone.", code: "validation.invalid" } }));
   await openSpace(page);
   const list = page.getByRole("list", { name: "Tidy-ups" });
   await expect(list.getByText(/no changes/)).toBeVisible();

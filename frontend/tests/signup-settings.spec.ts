@@ -85,7 +85,7 @@ test.describe("who can create an account", () => {
       await visitor.getByLabel("Password", { exact: true }).fill("correct-horse-battery-staple");
       await visitor.getByLabel("Confirm password").fill("correct-horse-battery-staple");
       await visitor.getByRole("button", { name: "Create account" }).click();
-      await expect(visitor.getByRole("alert")).toContainText("by invitation");
+      await expect(visitor.getByRole("alert").filter({ hasText: "by invitation" })).toBeVisible();
       await expect(visitor).toHaveURL(/\/register/);
       await visitor.context().close();
 
