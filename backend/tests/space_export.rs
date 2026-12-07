@@ -359,10 +359,10 @@ async fn plant_people(app: &TestApp, vault: &RecordId, n: usize, every: usize) {
         db.test_raw()
             .query(
                 "FOR $i IN $from..$to { \
-                   LET $p = type::record('person', 'p' + <string>$i); \
+                   LET $p = <record>('person:p' + <string>$i); \
                    CREATE $p SET owner = $owner, vault = $vault, name = 'Person ' + <string>$i, summary = 'Summary of a person'; \
                    IF $i % $every = 0 { CREATE memory SET owner = $owner, vault = $vault, subject = $p, text = 'Fact about person ' + <string>$i, type = 'world', created_at = time::now(); }; \
-                   IF $i % 10 = 0 AND $i > 0 { RELATE ($p)->relates_to->(type::record('person', 'p' + <string>($i - 1))) SET label = 'follows', owner = $owner; }; \
+                   IF $i % 10 = 0 AND $i > 0 { LET $prev = <record>('person:p' + <string>($i - 1)); RELATE ($p)->relates_to->($prev) SET label = 'follows', owner = $owner; }; \
                  }",
             )
             .bind(("owner", app.user.id.clone()))
