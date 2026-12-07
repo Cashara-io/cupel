@@ -613,13 +613,14 @@ async fn map_identity(state: &AppState, cfg: &OidcConfig, id: &Identity, invite:
 
         // no link: the host's ordinary signup rules, exactly as without invitations
         let has_users = crate::capsules::first_user(db).await?.is_some();
+        let policy = crate::signup::policy(db).await?;
         let allowed = signup_decision(
             has_users,
             id.email_verified,
             authz::operator_email_listed(&email),
             operators_configured(),
-            &std::env::var("SIGNUP").unwrap_or_default(),
-            &std::env::var("SIGNUP_ALLOWLIST").unwrap_or_default(),
+            policy.mode.as_str(),
+            &policy.allowlist_csv(),
             &email,
         );
         if !allowed {
@@ -882,13 +883,14 @@ async fn link(
                     .map_err(|f| AppError::coded(ErrorCode::InvitationNotFound, format!("The invitation can't be used: {}.", f.detail())))?,
             ),
             None => {
+                let policy = crate::signup::policy(&state.control).await?;
                 let allowed = signup_decision(
                     true,
                     true,
                     authz::operator_email_listed(&p.email),
                     operators_configured(),
-                    &std::env::var("SIGNUP").unwrap_or_default(),
-                    &std::env::var("SIGNUP_ALLOWLIST").unwrap_or_default(),
+                    policy.mode.as_str(),
+                    &policy.allowlist_csv(),
                     &p.email,
                 );
                 if !allowed {

@@ -6,6 +6,7 @@ import {
   exportAccessReview,
   exportAuditChain,
   getAccessReview,
+  getServerSignup,
   listAccessReviews,
   listPeople,
   listPersonApps,
@@ -17,18 +18,22 @@ import {
   setPersonAdmin,
   setPersonOrgRole,
   setPersonSuspended,
+  setServerSignup,
   startAccessReview,
   verifyAuditChain,
   type AccessReview,
   type AuditCategory,
   type PeopleReport,
+  type SignupChange,
 } from "@/lib/gen";
+import { authKeys } from "./auth";
 import { call } from "./client";
 
 export const adminKeys = {
   all: ["admin"] as const,
   audit: (category: AuditCategory, limit: number, offset: number) => [...adminKeys.all, "audit", category, limit, offset] as const,
   people: () => [...adminKeys.all, "people"] as const,
+  signup: () => [...adminKeys.all, "signup"] as const,
   tokens: (user_id: string) => [...adminKeys.all, "tokens", user_id] as const,
   apps: (user_id: string) => [...adminKeys.all, "apps", user_id] as const,
   verify: () => [...adminKeys.all, "verify"] as const,
@@ -201,4 +206,21 @@ export async function downloadAccessReview(review_id: string) {
   const data = await call(exportAccessReview({ path: { review_id } }));
   saveJson(data, `eunomia-access-review-${review_id.replace(/[^a-z0-9]+/gi, "-")}.json`);
   return data;
+}
+
+/** Who may create an account, and whether the sign-in page shows the password form (the server's operator only). */
+export const useServerSignup = (enabled = true) => useQuery({ queryKey: adminKeys.signup(), queryFn: () => call(getServerSignup()), enabled });
+
+export function useSetServerSignup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SignupChange) => call(setServerSignup({ body })),
+    onSuccess: (data) => {
+      qc.setQueryData(adminKeys.signup(), data);
+      // the people page shows the same policy, the sign-in pages read it from the bootstrap answer, the log has a new line
+      void qc.invalidateQueries({ queryKey: adminKeys.people() });
+      void qc.invalidateQueries({ queryKey: authKeys.bootstrap() });
+      void qc.invalidateQueries({ queryKey: [...adminKeys.all, "audit"] });
+    },
+  });
 }

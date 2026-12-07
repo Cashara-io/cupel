@@ -1704,6 +1704,90 @@
         ]
       }
     },
+    "/api/admin/signup": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Who may create an account on this server, and whether the password form is shown (server operators only)",
+        "operationId": "getServerSignup",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change who may create an account, or hide the password form (server operators only, browser session)",
+        "description": "Server-wide: it affects every organisation on the host, so only the account that set up the server or an email in `EUNOMIA_ADMIN_EMAILS` may change it. The `SIGNUP` environment setting is the starting value; a choice saved here wins from then on, unless `SIGNUP_LOCKED` is set, which pins the environment's value and makes this refuse changes (409). The first account on an empty server and organisation invitation links work whatever the mode. Hiding the password form needs a single sign-on provider and your own account linked to it, and `SHOW_PASSWORD_FORM=1` on the server (or `?password=1` on the sign-in page) shows the form again.",
+        "operationId": "setServerSignup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -13598,7 +13682,9 @@
         "required": [
           "has_users",
           "auth_mode",
-          "email_enabled"
+          "email_enabled",
+          "signup",
+          "password_form"
         ],
         "properties": {
           "auth_mode": {
@@ -13618,6 +13704,14 @@
               "null"
             ],
             "description": "The button label (\"Continue with {oidc_provider}\") when an OpenID Connect provider is configured."
+          },
+          "password_form": {
+            "type": "boolean",
+            "description": "Whether the login page shows the email and password form. `false` only when an admin hid it and single\nsign-on is set up (and the server's `SHOW_PASSWORD_FORM` is not on); `/login?password=1` shows it anyway."
+          },
+          "signup": {
+            "type": "string",
+            "description": "Who may create an account: `open`, `invite` (only listed emails) or `closed` (only invitation links).\nThe login page offers \"Sign up\" unless this is `closed`. An empty server always reads `open`: its first\naccount can always register. The allowlist itself is never public."
           }
         }
       },
@@ -21006,13 +21100,48 @@
         ],
         "description": "What login and register answer: the signed-in user, or the second step still to do."
       },
+      "SignupChange": {
+        "type": "object",
+        "properties": {
+          "allowlist": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that may sign up while `mode` is `invite`. Replaces the whole list. Leave out to keep it."
+          },
+          "hide_password_form": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Hide the email and password form on the sign-in page, so people use the single sign-on button. Refused\nunless a single sign-on provider is set up and your own account is linked to it. Leave out to keep it."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`open` (anyone can create an account), `invite` (only the emails on the allowlist, and people with an\ninvitation link) or `closed` (only people with an invitation link). Leave out to keep it as it is."
+          }
+        }
+      },
       "SignupPolicy": {
         "type": "object",
         "required": [
           "mode",
           "summary",
           "allowlist",
-          "operators"
+          "operators",
+          "locked",
+          "source",
+          "environment_mode",
+          "hide_password_form",
+          "sso_available",
+          "password_form_forced"
         ],
         "properties": {
           "allowlist": {
@@ -21021,6 +21150,18 @@
               "type": "string"
             },
             "description": "The emails that may sign up when `mode` is `invite`. Empty unless you are the server's operator."
+          },
+          "environment_mode": {
+            "type": "string",
+            "description": "What the `SIGNUP` environment setting says, whether or not it is in force."
+          },
+          "hide_password_form": {
+            "type": "boolean",
+            "description": "An admin chose to hide the email and password form on the sign-in page."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "`SIGNUP_LOCKED` is set: the server's environment decides, and this cannot be changed from Settings."
           },
           "mode": {
             "type": "string",
@@ -21033,9 +21174,34 @@
             },
             "description": "Emails the server lists as admins (`EUNOMIA_ADMIN_EMAILS`). Empty unless you are the server's operator."
           },
+          "password_form_forced": {
+            "type": "boolean",
+            "description": "`SHOW_PASSWORD_FORM` is set on the server, so the form shows whatever the choice above says."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where `mode` comes from: `settings` (an admin chose it here) or `environment` (the `SIGNUP` setting)."
+          },
+          "sso_available": {
+            "type": "boolean",
+            "description": "Whether a single sign-on provider is set up, which hiding the password form needs."
+          },
           "summary": {
             "type": "string",
             "description": "The policy in words."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was last changed in Settings, and by whom (their email)."
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

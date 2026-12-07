@@ -700,6 +700,17 @@ export type BootstrapOut = {
      * The button label ("Continue with {oidc_provider}") when an OpenID Connect provider is configured.
      */
     oidc_provider?: string | null;
+    /**
+     * Whether the login page shows the email and password form. `false` only when an admin hid it and single
+     * sign-on is set up (and the server's `SHOW_PASSWORD_FORM` is not on); `/login?password=1` shows it anyway.
+     */
+    password_form: boolean;
+    /**
+     * Who may create an account: `open`, `invite` (only listed emails) or `closed` (only invitation links).
+     * The login page offers "Sign up" unless this is `closed`. An empty server always reads `open`: its first
+     * account can always register. The allowlist itself is never public.
+     */
+    signup: string;
 };
 
 export type Callback = {
@@ -3951,11 +3962,40 @@ export type ShareCodeRequest = {
  */
 export type SignInOut = AuthOut | MfaPendingOut;
 
+export type SignupChange = {
+    /**
+     * The emails that may sign up while `mode` is `invite`. Replaces the whole list. Leave out to keep it.
+     */
+    allowlist?: Array<string> | null;
+    /**
+     * Hide the email and password form on the sign-in page, so people use the single sign-on button. Refused
+     * unless a single sign-on provider is set up and your own account is linked to it. Leave out to keep it.
+     */
+    hide_password_form?: boolean | null;
+    /**
+     * `open` (anyone can create an account), `invite` (only the emails on the allowlist, and people with an
+     * invitation link) or `closed` (only people with an invitation link). Leave out to keep it as it is.
+     */
+    mode?: string | null;
+};
+
 export type SignupPolicy = {
     /**
      * The emails that may sign up when `mode` is `invite`. Empty unless you are the server's operator.
      */
     allowlist: Array<string>;
+    /**
+     * What the `SIGNUP` environment setting says, whether or not it is in force.
+     */
+    environment_mode: string;
+    /**
+     * An admin chose to hide the email and password form on the sign-in page.
+     */
+    hide_password_form: boolean;
+    /**
+     * `SIGNUP_LOCKED` is set: the server's environment decides, and this cannot be changed from Settings.
+     */
+    locked: boolean;
     /**
      * `open`, `invite` or `closed`.
      */
@@ -3965,9 +4005,26 @@ export type SignupPolicy = {
      */
     operators: Array<string>;
     /**
+     * `SHOW_PASSWORD_FORM` is set on the server, so the form shows whatever the choice above says.
+     */
+    password_form_forced: boolean;
+    /**
+     * Where `mode` comes from: `settings` (an admin chose it here) or `environment` (the `SIGNUP` setting).
+     */
+    source: string;
+    /**
+     * Whether a single sign-on provider is set up, which hiding the password form needs.
+     */
+    sso_available: boolean;
+    /**
      * The policy in words.
      */
     summary: string;
+    /**
+     * When it was last changed in Settings, and by whom (their email).
+     */
+    updated_at?: string | null;
+    updated_by?: string | null;
 };
 
 /**
@@ -5373,6 +5430,50 @@ export type SetServerSecurityResponses = {
 };
 
 export type SetServerSecurityResponse = SetServerSecurityResponses[keyof SetServerSecurityResponses];
+
+export type GetServerSignupData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/signup';
+};
+
+export type GetServerSignupErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetServerSignupError = GetServerSignupErrors[keyof GetServerSignupErrors];
+
+export type GetServerSignupResponses = {
+    200: SignupPolicy;
+};
+
+export type GetServerSignupResponse = GetServerSignupResponses[keyof GetServerSignupResponses];
+
+export type SetServerSignupData = {
+    body: SignupChange;
+    path?: never;
+    query?: never;
+    url: '/api/admin/signup';
+};
+
+export type SetServerSignupErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SetServerSignupError = SetServerSignupErrors[keyof SetServerSignupErrors];
+
+export type SetServerSignupResponses = {
+    200: SignupPolicy;
+};
+
+export type SetServerSignupResponse = SetServerSignupResponses[keyof SetServerSignupResponses];
 
 export type ListAuditData = {
     body?: never;

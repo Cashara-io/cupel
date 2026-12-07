@@ -137,6 +137,8 @@ pub const ALL: &[&ControlStmt] = &[
     &USER_ADMIN_GROUP_GRANT,
     &USER_ADMIN_GROUP_REVOKE,
     &USER_ADMIN_GROUP_DROP_LAYER,
+    &INSTANCE_SIGNUP_GET,
+    &INSTANCE_SIGNUP_SET,
 ];
 
 /// `$via` is how the browser signed in (`password` or `oidc`); `$mfa` marks a session that passed a second factor.
@@ -913,4 +915,19 @@ pub const INSTANCE_SECURITY_GET: ControlStmt = ControlStmt::new(
 pub const INSTANCE_SECURITY_SET: ControlStmt = ControlStmt::new(
     "control.instance_security_set",
     "UPSERT instance_setting:security SET require_mfa = $require_mfa, updated_at = time::now(), updated_by = $by RETURN NONE",
+);
+
+pub const INSTANCE_SIGNUP_GET: ControlStmt = ControlStmt::new(
+    "control.instance_signup_get",
+    "SELECT signup_mode, signup_allowlist, hide_password_form, updated_at, updated_by.email AS updated_by FROM ONLY instance_setting:signup",
+);
+
+/// Only the fields an admin sent are written (`NONE` keeps what is stored); `$allowlist` replaces the whole list.
+pub const INSTANCE_SIGNUP_SET: ControlStmt = ControlStmt::new(
+    "control.instance_signup_set",
+    "UPSERT instance_setting:signup SET
+        signup_mode = IF $mode != NONE THEN $mode ELSE signup_mode END,
+        signup_allowlist = IF $allowlist != NONE THEN $allowlist ELSE signup_allowlist END,
+        hide_password_form = IF $hide != NONE THEN $hide ELSE hide_password_form END,
+        updated_at = time::now(), updated_by = $by RETURN NONE",
 );

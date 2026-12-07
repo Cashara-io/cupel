@@ -199,6 +199,8 @@ async fn a_plain_member_is_refused_everything() {
         ("GET", "/api/org/invitations".into(), None),
         ("GET", "/api/org/seats".into(), None),
         ("GET", "/api/admin/security".into(), None),
+        ("GET", "/api/admin/signup".into(), None),
+        ("PUT", "/api/admin/signup".into(), Some(json!({ "mode": "open" }))),
     ];
     // acting on a member of their own org, an admin, the owner, themselves, and someone who does not exist
     for target in [&w.max.id, &w.ann.id, &w.alpha.id, &w.mia.id, &"user:nobody".to_string()] {

@@ -50,3 +50,4 @@ Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension t
 | control | 0015 | org_plan | Hosted: plans and operator API |  | locked |
 | control | 0016 | ai_usage | Hosted: AI metering |  | locked |
 | control | 0018 | user_admin_source | OIDC admin groups (#277) | | reserved |
+| control | 0019 | signup_setting | Sign-up setting in Settings (#279) | | reserved |

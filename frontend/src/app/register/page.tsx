@@ -27,7 +27,8 @@ const PLAIN: Record<string, string> = {
 
 function plainMessage(f: Failure): string {
   if (f.code && PLAIN[f.code]) return PLAIN[f.code];
-  if (f.code === "validation.invalid") return f.message;
+  // the server's own words: "Signing up here is by invitation. Ask your admin to invite you."
+  if (f.code === "validation.invalid" || f.code === "auth.forbidden") return f.message;
   return f.code || f.traceId ? "Could not create the account. Try again." : f.message;
 }
 
@@ -76,7 +77,7 @@ function RegisterError({ error, email }: { error: Failure; email: string }) {
 export default function RegisterPage() {
   const router = useRouter();
   const register = useRegister();
-  const { pending, mode, provider } = useSignIn();
+  const { pending, mode, provider, signupClosed } = useSignIn();
   const oidcError = useOidcError(provider);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -137,6 +138,15 @@ export default function RegisterPage() {
 
         {pending ? (
           <div className="h-10" aria-hidden />
+        ) : signupClosed ? (
+          <div className="flex flex-col gap-3" data-testid="signup-closed">
+            <p role="status" className="text-reading">
+              New accounts are by invitation on this server. Ask your {PRODUCT_NAME} admin to invite you, then open the link they send.
+            </p>
+            <Link href="/login" onClick={(e) => { e.preventDefault(); router.push(keepNext("/login")); }} className="link font-medium self-start">
+              Sign in instead
+            </Link>
+          </div>
         ) : mode === "oidc" ? (
           <SsoButton provider={provider ?? ""} primary />
         ) : (
