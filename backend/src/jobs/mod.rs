@@ -49,6 +49,8 @@ pub mod kind {
     pub const SUBJECT_ERASE: &str = "subject_erase";
     /// Date facts extracted before extraction passed the record's date on, once per org (`fact_dates`).
     pub const FACT_DATES_BACKFILL: &str = "fact_dates_backfill";
+    /// Check one space for what needs attention and replace its stored report (`health`).
+    pub const SPACE_HEALTH: &str = "space_health";
 }
 
 /// Which loops this process runs (`EUNOMIA_ROLE`). `all` keeps the one-container install working.

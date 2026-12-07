@@ -818,6 +818,16 @@ export type ChangeBody = {
     new_password: string;
 };
 
+export type ChangeLogCheck = {
+    behind: boolean;
+    /**
+     * 1 when the counter is behind the log, else 0.
+     */
+    count: number;
+    counter: number;
+    top: number;
+};
+
 /**
  * A page of changes and the cursor for the next one.
  */
@@ -1360,6 +1370,21 @@ export type Enrolment = {
     secret: string;
 };
 
+export type EntityCheck = {
+    /**
+     * The first 200 of them in catalogue order (table, then name), as named now; one deleted since is left out.
+     */
+    examples: Array<ExampleEntity>;
+    /**
+     * Why the check says nothing, when it was skipped.
+     */
+    note?: string | null;
+    /**
+     * Every entity the check found.
+     */
+    total: number;
+};
+
 export type EntityCreate = {
     aliases?: Array<string> | null;
     kind: string;
@@ -1532,6 +1557,15 @@ export type EventOut = {
      */
     id: string;
     received_at: string;
+};
+
+/**
+ * An entity named in a check, as it is now.
+ */
+export type ExampleEntity = {
+    id: string;
+    kind: string;
+    name: string;
 };
 
 /**
@@ -1752,6 +1786,29 @@ export type GraphOut = {
     edges: Array<GraphEdge>;
     nodes: Array<GraphNode>;
 };
+
+/**
+ * The stored report with each example's current name and kind, or `{"status": "pending"}`.
+ */
+export type HealthReport = {
+    /**
+     * The space's change-log counter when the run was queued.
+     */
+    change_seq?: number | null;
+    /**
+     * When the checks ran (RFC 3339).
+     */
+    computed_at?: string | null;
+    no_links?: null | EntityCheck;
+    ontology_seq?: number | null;
+    status: HealthStatus;
+    structural?: null | StructuralChecks;
+    stuck_summary?: null | EntityCheck;
+    thin?: null | EntityCheck;
+    vault?: string | null;
+};
+
+export type HealthStatus = 'pending' | 'ready';
 
 /**
  * A held secret as listed. Never its value or ciphertext.
@@ -3499,6 +3556,18 @@ export type RecordTypeProfile = {
     source: string;
 };
 
+export type RecordsCheck = {
+    /**
+     * The list reached its limit (1,000): there may be more.
+     */
+    capped: boolean;
+    count: number;
+    /**
+     * Record ids (memories or relations), not entity ids.
+     */
+    ids: Array<string>;
+};
+
 export type RecoveryCodesOut = {
     /**
      * Shown once. Each works once, in place of an authenticator code.
@@ -4101,6 +4170,13 @@ export type StrictBody = {
      * Only approved kinds and links.
      */
     on: boolean;
+};
+
+export type StructuralChecks = {
+    change_log: ChangeLogCheck;
+    dangling_memories: RecordsCheck;
+    dangling_relations: RecordsCheck;
+    misfiled_memories: RecordsCheck;
 };
 
 /**
@@ -9771,6 +9847,30 @@ export type CloneVaultResponses = {
 };
 
 export type CloneVaultResponse = CloneVaultResponses[keyof CloneVaultResponses];
+
+export type GetVaultHealthData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/health';
+};
+
+export type GetVaultHealthErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetVaultHealthError = GetVaultHealthErrors[keyof GetVaultHealthErrors];
+
+export type GetVaultHealthResponses = {
+    200: HealthReport;
+};
+
+export type GetVaultHealthResponse = GetVaultHealthResponses[keyof GetVaultHealthResponses];
 
 export type CheckVaultIntegrityData = {
     body?: never;

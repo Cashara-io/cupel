@@ -13,6 +13,7 @@ import SyncMark from "@/components/bits/SyncMark";
 import Tooltip from "@/components/bits/Tooltip";
 import TransferOwnershipPanel from "@/components/live/TransferOwnershipPanel";
 import PeerSharing from "@/components/PeerSharing";
+import HealthSection from "./HealthSection";
 import OntologySection from "./OntologySection";
 import type { Vault, VaultRole } from "@/lib/types";
 import {
@@ -395,6 +396,8 @@ export default function SpaceDetail({
       )}
 
       <OntologySection vault={vault} />
+
+      <HealthSection vault={vault} />
 
       <PeerSharing vault={vault} />
 

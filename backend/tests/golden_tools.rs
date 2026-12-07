@@ -92,6 +92,7 @@ fn role_goldens<'a>(g: &'a mut Golden, bob: &'a eunomia_backend::models_user::Us
     Box::pin(g.snap("vault_decline_invitation", "vault_decline_invitation", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_get", "vault_get", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_check", "vault_check", json!({"vault_id": handover}))).await;
+    Box::pin(g.snap("vault_health", "vault_health", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_repair", "vault_repair", json!({"vault_id": handover}))).await;
     Box::pin(g.snap("vault_set_role", "vault_set_role", json!({"vault_id": handover, "email": bob.email, "role": "owner"}))).await;
     Box::pin(g.snap("vault_set_role__last_owner", "vault_set_role", json!({"vault_id": handover, "email": g.app.user.email.clone(), "role": "member"}))).await;

@@ -23,7 +23,7 @@ pub(super) fn result(tool: &str, error: AppError) -> AppResult<Value> {
         "search" | "recall" | "reflect" => Err(error),
         "vault_get" | "vault_clone" | "vault_merge" | "vault_invite" | "vault_members"
         | "vault_remove_member" | "vault_set_role" | "vault_transfer_ownership" | "vault_leave"
-        | "vault_check" | "vault_repair" | "vault_accept_invitation" | "vault_decline_invitation"
+        | "vault_check" | "vault_health" | "vault_repair" | "vault_accept_invitation" | "vault_decline_invitation"
         | "vault_rename" | "vault_delete" => Ok(crate::vaults::tools::err_app(tool, &error)),
         _ => Ok(error.to_tool_value()),
     }

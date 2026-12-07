@@ -645,3 +645,87 @@ async fn a_suspended_accounts_jobs_do_not_run() {
     let held_rows: Vec<Value> = state.control.test_raw().query("SELECT last_error_code FROM job WHERE owner = $u").bind(("u", held.id.clone())).await.unwrap().take(0).unwrap();
     assert_eq!(held_rows, vec![json!({"last_error_code": "auth.suspended"})]);
 }
+
+// --- space health (#271) ---
+
+async fn health_keys(state: &AppState) -> Vec<String> {
+    let mut res = state.control.test_raw().query("SELECT VALUE idempotency_key FROM job WHERE kind = $k ORDER BY idempotency_key").bind(("k", kind::SPACE_HEALTH)).await.unwrap();
+    res.take(0).unwrap()
+}
+
+async fn thin_names(state: &AppState, user: &User, vault: &str) -> Vec<String> {
+    let out = common::sys(eunomia_backend::tools::registry::call(state, user, "vault_health", json!({"vault_id": vault}))).await.unwrap();
+    assert_eq!(out["status"], "ready", "{out}");
+    out["thin"]["examples"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_leader_queues_a_health_check_once_per_window_and_only_for_a_space_that_moved() {
+    let state = bare_state().await;
+    let user = common::register(&state, "health@example.com").await;
+    let call = |name: &'static str, args: Value| {
+        let (state, user) = (state.clone(), user.clone());
+        async move { common::sys(eunomia_backend::tools::registry::call(&state, &user, name, args)).await.unwrap() }
+    };
+    let list = call("vault_list", json!({})).await;
+    let vault = list["results"].as_array().unwrap().iter().find(|v| v["kind"] == "personal").unwrap()["id"].as_str().unwrap().to_string();
+    let w = call("memory_write", json!({"subject_name": "Thinny", "subject_kind": "person", "text": "Thinny is new"})).await;
+    let thinny = w["entity"]["id"].as_str().unwrap().to_string();
+    let org = state.org(&user.org).await.unwrap();
+
+    // no report yet: one job, and a second tick (or a second leader) in the same window adds none
+    leader::reconcile_space_health(&org, 7).await;
+    leader::reconcile_space_health(&org, 7).await;
+    assert_eq!(health_keys(&state).await, [format!("space_health:{vault}:7")]);
+    // the leader's own tick queues it too, keyed by the six-hour window
+    leader::tick(&state, 0).await;
+    let window = jobs::window(eunomia_backend::health::WINDOW_SECS);
+    assert!(health_keys(&state).await.contains(&format!("space_health:{vault}:{window}")));
+
+    let (_w, stop) = spawn_worker(&state, handlers::registry(), cfg("w"));
+    wait_for("health jobs done", 30, || async { count(&state, "SELECT count() AS n FROM job WHERE kind = 'space_health' AND status IN ['ready', 'running'] GROUP ALL").await == 0 }).await;
+    assert_eq!(thin_names(&state, &user, &vault).await, ["Thinny"]);
+    let stored = org_count(&state, &user, "SELECT count() AS n FROM space_health GROUP ALL").await;
+    assert_eq!(stored, 1);
+    let queued = health_keys(&state).await.len();
+
+    // neither counter has moved since the report: no job in a later window either
+    leader::reconcile_space_health(&org, 8).await;
+    leader::reconcile_space_health(&org, 9).await;
+    assert_eq!(health_keys(&state).await.len(), queued, "nothing moved, nothing queued");
+
+    // a property on the thin entity moves only the ontology counter; the next window's run drops it from Thin
+    call("ontology_propose", json!({"vault_id": vault, "properties": [{"kind": "person", "name": "ledger_code", "datatype": "text"}]})).await;
+    common::org_db(&state, &user).await.test_raw().query("UPDATE ontology_property SET status = 'approved' WHERE name = 'ledger_code'").await.unwrap().check().unwrap();
+    let ontology_before = org_count(&state, &user, "SELECT ontology_seq AS n FROM vault WHERE kind = 'personal'").await;
+    let log_before = org_count(&state, &user, "SELECT n FROM change_seq").await;
+    let set = call("entity_set_property", json!({"entity_id": thinny, "property": "ledger_code", "value": "x1"})).await;
+    assert!(set.get("error").is_none(), "{set}");
+    assert!(org_count(&state, &user, "SELECT ontology_seq AS n FROM vault WHERE kind = 'personal'").await > ontology_before, "a property write moves the ontology counter");
+    assert_eq!(org_count(&state, &user, "SELECT n FROM change_seq").await, log_before, "and leaves the change-log counter alone");
+    leader::reconcile_space_health(&org, 10).await;
+    assert_eq!(health_keys(&state).await.len(), queued + 1, "one more job for the moved counter");
+    leader::reconcile_space_health(&org, 10).await;
+    assert_eq!(health_keys(&state).await.len(), queued + 1, "but one per window");
+    wait_for("the new job done", 30, || async { count(&state, "SELECT count() AS n FROM job WHERE kind = 'space_health' AND status IN ['ready', 'running'] GROUP ALL").await == 0 }).await;
+    assert_eq!(thin_names(&state, &user, &vault).await, Vec::<String>::new(), "Thinny has a property now");
+    let _ = stop.send(true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_health_job_for_a_deleted_space_ends_without_error_and_without_a_row() {
+    let state = bare_state().await;
+    let user = common::register(&state, "gone@example.com").await;
+    let org = state.org(&user.org).await.unwrap();
+    let ghost = format!("vault:{}", uuid::Uuid::new_v4().simple());
+    let job = NewJob::new(kind::SPACE_HEALTH, user.id.clone(), "health-gone").in_org(user.org).payload(json!({"vault": ghost, "change_seq": 3, "ontology_seq": 4}));
+    jobs::enqueue(&state.control, job).await.unwrap();
+    let (_w, stop) = spawn_worker(&state, handlers::registry(), cfg("w"));
+    wait_for("the job done", 30, || async { rows(&state, kind::SPACE_HEALTH).await.first().is_some_and(|r| r.status == "done") }).await;
+    let _ = stop.send(true);
+    assert_eq!(rows(&state, kind::SPACE_HEALTH).await[0].attempts, 1, "finished on the first run, no retries");
+    assert_eq!(org_count(&state, &user, "SELECT count() AS n FROM space_health GROUP ALL").await, 0);
+    // it names no space of the org either: nothing is queued for a space that does not exist
+    assert!(health_keys(&state).await.iter().all(|k| !k.contains("deleted")));
+    drop(org);
+}

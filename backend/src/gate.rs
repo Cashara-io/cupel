@@ -467,6 +467,7 @@ mod tests {
         assert_eq!(class(Method::GET, "/api/entities/graph"), Vault(scopes::MEMORY_READ));
         assert_eq!(class(Method::PATCH, "/api/entities/memory/memory:x"), Vault(scopes::MEMORY_WRITE));
         assert_eq!(class(Method::GET, "/api/vaults/vault:x/members"), Vault(scopes::MEMORY_READ));
+        assert_eq!(class(Method::GET, "/api/vaults/vault:x/health"), Vault(scopes::MEMORY_READ));
         assert_eq!(class(Method::DELETE, "/api/vaults/vault:x"), Vault(scopes::VAULTS_ADMIN));
         assert_eq!(class(Method::GET, "/api/events/ws"), Vault(scopes::MEMORY_READ));
         assert_eq!(class(Method::POST, "/api/sources/github/webhook/user:x"), Webhook);

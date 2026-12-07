@@ -58,7 +58,7 @@ async fn a_second_user_can_sign_up_on_a_default_install() {
 #[tokio::test]
 async fn protected_routes_return_401_without_auth() {
     let app = TestApp::new().await;
-    for (method, path) in [("GET", "/api/auth/me"), ("GET", "/api/vaults"), ("POST", "/api/tools/vault_list")] {
+    for (method, path) in [("GET", "/api/auth/me"), ("GET", "/api/vaults"), ("GET", "/api/vaults/vault:x/health"), ("POST", "/api/tools/vault_list")] {
         let (status, _) = app.http(method, path, None, false).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
     }

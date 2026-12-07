@@ -10424,6 +10424,56 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/health": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "What in a space needs attention",
+        "description": "The stored health report: entities with no links, thin entities, stuck summaries and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+        "operationId": "getVaultHealth",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/integrity": {
       "get": {
         "tags": [
@@ -13816,6 +13866,33 @@
           }
         }
       },
+      "ChangeLogCheck": {
+        "type": "object",
+        "required": [
+          "count",
+          "behind",
+          "top",
+          "counter"
+        ],
+        "properties": {
+          "behind": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1 when the counter is behind the log, else 0."
+          },
+          "counter": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "top": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ChangePage": {
         "type": "object",
         "description": "A page of changes and the cursor for the next one.",
@@ -15203,6 +15280,34 @@
           }
         }
       },
+      "EntityCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExampleEntity"
+            },
+            "description": "The first 200 of them in catalogue order (table, then name), as named now; one deleted since is left out."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the check says nothing, when it was skipped."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every entity the check found."
+          }
+        }
+      },
       "EntityCreate": {
         "type": "object",
         "required": [
@@ -15578,6 +15683,26 @@
             "description": "`extension_event:...`; pass it back to ack or nack."
           },
           "received_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ExampleEntity": {
+        "type": "object",
+        "description": "An entity named in a check, as it is now.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
             "type": "string"
           }
         }
@@ -16108,6 +16233,93 @@
             }
           }
         }
+      },
+      "HealthReport": {
+        "type": "object",
+        "description": "The stored report with each example's current name and kind, or `{\"status\": \"pending\"}`.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "change_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The space's change-log counter when the run was queued."
+          },
+          "computed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the checks ran (RFC 3339)."
+          },
+          "no_links": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "ontology_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "structural": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StructuralChecks"
+              }
+            ]
+          },
+          "stuck_summary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "thin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "vault": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "ready"
+        ]
       },
       "HeldOut": {
         "type": "object",
@@ -20003,6 +20215,31 @@
           }
         }
       },
+      "RecordsCheck": {
+        "type": "object",
+        "required": [
+          "count",
+          "capped",
+          "ids"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The list reached its limit (1,000): there may be more."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Record ids (memories or relations), not entity ids."
+          }
+        }
+      },
       "RecoveryCodesOut": {
         "type": "object",
         "required": [
@@ -21342,6 +21579,29 @@
           "on": {
             "type": "boolean",
             "description": "Only approved kinds and links."
+          }
+        }
+      },
+      "StructuralChecks": {
+        "type": "object",
+        "required": [
+          "dangling_memories",
+          "misfiled_memories",
+          "dangling_relations",
+          "change_log"
+        ],
+        "properties": {
+          "change_log": {
+            "$ref": "#/components/schemas/ChangeLogCheck"
+          },
+          "dangling_memories": {
+            "$ref": "#/components/schemas/RecordsCheck"
+          },
+          "dangling_relations": {
+            "$ref": "#/components/schemas/RecordsCheck"
+          },
+          "misfiled_memories": {
+            "$ref": "#/components/schemas/RecordsCheck"
           }
         }
       },

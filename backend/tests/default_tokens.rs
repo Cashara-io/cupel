@@ -394,7 +394,7 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
         let cases = vec![
             ("docs",json!({})), ("list",json!({})), ("search",json!({"query":"needle","mode":"keyword"})),
             ("get",json!({"id":"fixture:note:personal"})), ("links",json!({"id":"fixture:note:personal"})),
-            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
+            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_health",json!({})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
             ("memory_write",json!({"subject_name":"Personal Extra","subject_kind":"person","text":"PERSONAL"})),
             ("memory_write_batch",json!({"items":[{"subject_name":"Personal Batch","subject_kind":"person","text":"PERSONAL"}]})),
             ("recall",json!({"query":"needle"})), ("reflect",json!({"query":"needle"})),

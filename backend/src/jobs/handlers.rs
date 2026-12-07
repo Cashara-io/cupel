@@ -30,6 +30,7 @@ pub fn registry() -> Registry {
         .register(kind::SUBJECT_EXPORT, crate::subject::export::export_job)
         .register(kind::SUBJECT_ERASE, crate::subject::erase::erase_job)
         .register(kind::FACT_DATES_BACKFILL, fact_dates_backfill)
+        .register(kind::SPACE_HEALTH, space_health)
 }
 
 /// The org database a job works in. A missing org is permanent; a database that is not ready or is
@@ -351,5 +352,16 @@ async fn migrate_tenant(state: AppState, job: Job) -> Result<(), JobError> {
     };
     p.migrate_org(&state.control, &org).await?;
     state.pool.evict(&org);
+    Ok(())
+}
+
+/// One space's health report (`health::run`). The payload is `{vault, change_seq, ontology_seq}`: the
+/// space and the two counters the leader saw when it queued this. A space deleted since is a clean finish.
+async fn space_health(state: AppState, job: Job) -> Result<(), JobError> {
+    let vault = crate::rid::parse(payload_str(&job, "vault")?)
+        .map_err(|_| JobError::permanent(ErrorCode::ValidationInvalid, "job payload has no valid vault"))?;
+    let counter = |field: &str| job.payload.get(field).and_then(|v| v.as_i64()).unwrap_or(0);
+    let state = org_state(&state, &job).await?;
+    crate::health::run(&state, &vault, counter("change_seq"), counter("ontology_seq")).await?;
     Ok(())
 }

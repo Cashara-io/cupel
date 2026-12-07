@@ -361,6 +361,32 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
 
     register(
         registry,
+        "vault_health",
+        json!({"type": "object", "properties": {"vault_id": {"type": "string"}}, "required": ["vault_id"]}),
+        Arc::new(|state, owner, args| {
+            Box::pin(async move {
+                let a: VaultIdArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(bad_args(e)),
+                };
+                let vault_id = match parse_rid("vault_id", &a.vault_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                Ok(match crate::health::read(&state.db, owner, &vault_id).await {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_else(|e| json!({ "error": format!("vault_health: {e}") })),
+                    Err(e) => {
+                        let mut v = e.to_tool_value();
+                        v["error"] = format!("vault_health: {}", e.detail()).into();
+                        v
+                    }
+                })
+            })
+        }),
+    );
+
+    register(
+        registry,
         "vault_invitations",
         json!({"type": "object", "properties": {}}),
         Arc::new(|state, owner, _args| Box::pin(async move { Ok(vaults_tools::vault_invitations(&state.db, owner).await) })),

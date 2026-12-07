@@ -5,6 +5,7 @@ import {
   createVault,
   declineInvitation,
   deleteVault,
+  getVaultHealth,
   inviteMember,
   leaveVault,
   listEntities,
@@ -30,6 +31,7 @@ export const vaultKeys = {
   invitations: () => [...vaultKeys.all, "invitations"] as const,
   pending: (id: string) => [...vaultKeys.all, "pending", id] as const,
   counts: (id: string) => [...vaultKeys.all, "counts", id] as const,
+  health: (id: string) => [...vaultKeys.all, "health", id] as const,
 };
 
 /** An invitation to the caller. `invited_by` is the space's owner when it has exactly one, else absent. */
@@ -82,6 +84,16 @@ export const useVaultCounts = (id: string, enabled = true) =>
       ]);
       return { people: people.total, topics: Math.max(0, all.total - people.total) };
     },
+    enabled,
+  });
+
+/** What in a space needs attention. The server never scans for this: it returns the stored report, or
+ * `pending` until the background job has made one, so a pending report is re-read until it arrives. */
+export const useVaultHealth = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: vaultKeys.health(id),
+    queryFn: async () => call(getVaultHealth({ path: { vault_id: id } })),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 15_000 : false),
     enabled,
   });
 

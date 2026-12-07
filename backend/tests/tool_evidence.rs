@@ -200,6 +200,7 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("vault_members", json!({"vault_id":space}), "/results/0/role", json!("owner")),
         ("vault_get", json!({"vault_id":space}), "/member_count", json!(1)),
         ("vault_check", json!({"vault_id":space}), "/ok", json!(true)),
+        ("vault_health", json!({"vault_id":space}), "/status", json!("pending")),
         ("vault_repair", json!({"vault_id":space}), "/ok", json!(true)),
         ("vault_peers", json!({"vault_id":space}), "/links", json!([])),
         ("changes_since", json!({"limit":999777}), "/changes/0/seq", json!(1)),

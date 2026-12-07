@@ -253,6 +253,9 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
         .unwrap();
     let mem: Vec<surrealdb::types::RecordId> = db.test_raw().query("SELECT VALUE id FROM memory WHERE vault = $v").bind(("v", eunomia_backend::rid::parse(&vault).unwrap())).await.unwrap().take(0).unwrap();
     ids.memory = mem[0].to_string();
+    // a stored health report naming B's entities (canary in their names): the route and tool must not show it to A
+    let org_state = state.org(&user.org).await.unwrap();
+    eunomia_backend::health::run(&org_state, &eunomia_backend::rid::parse(&vault).unwrap(), 1, 1).await.unwrap();
 
     // cache_record (+ linked_to), chat, settings, connector, sync_status, embed_cache, pocket_recording: no tool plants them
     let env = |n: &str| -> eunomia_backend::cache::search::Envelope {
@@ -482,6 +485,7 @@ const NO_SECRET_ROWS: &[&str] = &[
     "instance_setting",  // one instance-wide security row (require_mfa), not per org
     "fact_dates_backfill", // one progress row: a cursor id, a cutoff and counts, never content
     "fact_dates_redated",  // the backfill's ledger: memory and record ids and dates, never content
+    "space_health",        // the health report: counters, record ids and counts, never content
     "ai_price",            // the operator's model price table: instance-wide, not per org
 ];
 

@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/vaults/{vault_id}/transfer", post(transfer_ownership))
         .route("/vaults/{vault_id}/leave", post(leave_vault))
         .route("/vaults/{vault_id}/integrity", get(check_integrity).post(repair_integrity))
+        .route("/vaults/{vault_id}/health", get(vault_health))
         .route("/vaults/{vault_id}/invitations", get(list_pending_invites))
         .route("/vaults/{vault_id}/invitations/accept", post(accept_invitation))
         .route("/vaults/{vault_id}/invitations/decline", post(decline_invitation))
@@ -489,6 +490,23 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     Ok(Json(crate::integrity::repair(&state.db, &user.id, &rid).await?))
 }
 
+#[utoipa::path(
+    operation_id = "getVaultHealth",
+    get,
+    path = "/api/vaults/{vault_id}/health",
+    tag = "vaults",
+    summary = "What in a space needs attention",
+    description = "The stored health report: entities with no links, thin entities, stuck summaries and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+    params(("vault_id" = String, Path)),
+    responses((status = 200, body = crate::health::HealthReport), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn vault_health(State(state): State<AppState>, user: User, Path(vault_id): Path<String>) -> AppResult<Json<crate::health::HealthReport>> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    Ok(Json(crate::health::read(&state.db, &user.id, &rid).await?))
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
     list_vaults,
@@ -507,6 +525,7 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     leave_vault,
     check_integrity,
     repair_integrity,
+    vault_health,
     accept_invitation,
     decline_invitation,
 ))]
