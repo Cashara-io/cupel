@@ -302,17 +302,10 @@ async fn an_org_one_schema_behind_saves_nothing_and_recalls_as_before() {
     let u = app.user.clone();
     let m = fact(&app, &u, "Acme", "Acme renews in June", None).await;
     let baseline = ok(&app, &u, "recall", json!({"query": "Acme renews"})).await;
-    // the table and its event really are missing, and the pool serves the org at the oldest supported schema
+    // the table and its event really are missing, and the pool serves the org at the schema before it (below the
+    // oldest the server serves since later migrations landed, which only the test hook can do)
     app.db().await.test_raw().query("REMOVE EVENT saved_answer_follows_memory ON memory; REMOVE TABLE saved_answer").await.unwrap().check().unwrap();
-    app.control()
-        .test_raw()
-        .query("UPDATE $t SET schema_version = $v")
-        .bind(("t", u.org.tenant_record()))
-        .bind(("v", eunomia_backend::migrate::MIN_SUPPORTED_TENANT))
-        .await
-        .unwrap()
-        .check()
-        .unwrap();
+    eunomia_backend::pool::test_hooks::serve_at_schema(Some(eunomia_backend::answers::SCHEMA_VERSION - 1));
     app.state.pool.evict(&u.org);
     assert!(!eunomia_backend::answers::enabled(&app.db().await));
 

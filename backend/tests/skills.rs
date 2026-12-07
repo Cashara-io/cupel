@@ -735,17 +735,10 @@ async fn an_org_one_schema_behind_treats_the_setting_as_off() {
     assert!(listed(&app, &t).await.contains(&uri), "on at the latest schema");
 
     // the same org before 0051 has run: the field is not there, so the setting reads as off and cannot be set
-    app.control()
-        .test_raw()
-        .query("UPDATE $t SET schema_version = $version")
-        .bind(("t", app.user.org.tenant_record()))
-        .bind(("version", eunomia_backend::migrate::MIN_SUPPORTED_TENANT))
-        .await
-        .unwrap()
-        .check()
-        .unwrap();
+    // (0052 made 0051 the oldest schema the server serves, so only the test hook can serve the org below it)
+    eunomia_backend::pool::test_hooks::serve_at_schema(Some(50));
     app.state.pool.evict(&app.user.org);
-    assert_eq!(app.db().await.schema_version(), i64::from(eunomia_backend::migrate::MIN_SUPPORTED_TENANT));
+    assert_eq!(app.db().await.schema_version(), 50);
     let now = listed(&app, &t).await;
     assert!(!now.contains(&uri), "{now:?}");
     let r = mcp(&app, &t, "resources/read", json!({"uri": uri})).await;

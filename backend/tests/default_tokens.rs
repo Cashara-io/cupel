@@ -163,10 +163,24 @@ async fn every_mcp_tool_with_a_restricted_admin_token_stays_bound_or_has_an_inte
     walk_bound_token(true, true).await;
 }
 
-fn walk_bound_token(team_bound: bool, admin: bool) -> impl std::future::Future<Output = ()> {
-    // The combined walk holds many query futures and fixtures. Heap-allocate its
-    // state so polling and dropping it fit the default test-thread stack, like dynamic_queries.
-    Box::pin(walk_bound_token_scenario(team_bound, admin))
+async fn walk_bound_token(team_bound: bool, admin: bool) {
+    // The combined walk builds every tool's arguments in one function, and in a debug build that frame no
+    // longer fits the default 2 MiB test-thread stack. Run it on a thread with room, on a runtime of its own.
+    let walk = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(16 << 20)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(walk_bound_token_scenario(team_bound, admin)))
+        })
+        .unwrap();
+    if let Err(panic) = tokio::task::spawn_blocking(move || walk.join()).await.unwrap() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
@@ -399,11 +413,11 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
         assert_eq!(batch["written"],0);
         assert_eq!(batch["results"][0]["code"],"auth.scope","{batch}");
         // A dream needs a stored health report (made here, as the job would) and its undo needs the run it opened.
-        let org_state = app.state.org(&app.user.org).await.unwrap();
-        eunomia_backend::health::run(&org_state,&rid::parse(&bound).unwrap(),1,1).await.unwrap();
+        let org_state = Box::pin(app.state.org(&app.user.org)).await.unwrap();
+        Box::pin(eunomia_backend::health::run(&org_state,&rid::parse(&bound).unwrap(),1,1)).await.unwrap();
         let tidy_run = Box::pin(app.tool("dream",json!({"vault_id":bound}))).await["run_id"].clone();
         assert!(tidy_run.is_string(),"a dream opens a run in the bound space: {tidy_run}");
-        let kept = ok(&app,&token,"answer_save",json!({"question":"Where does it live?","answer":"PERSONAL","memory_ids":[fact]})).await;
+        let kept = Box::pin(ok(&app,&token,"answer_save",json!({"question":"Where does it live?","answer":"PERSONAL","memory_ids":[fact]}))).await;
         let cases = vec![
             ("docs",json!({})), ("list",json!({})), ("search",json!({"query":"needle","mode":"keyword"})),
             ("get",json!({"id":"fixture:note:personal"})), ("links",json!({"id":"fixture:note:personal"})),

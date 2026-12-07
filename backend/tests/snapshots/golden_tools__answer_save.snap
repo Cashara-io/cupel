@@ -3,12 +3,12 @@ source: tests/golden_tools.rs
 expression: stable
 ---
 {
-  "id": "saved_answer:<id33>",
+  "id": "saved_answer:<id41>",
   "vault": "vault:<id2>",
   "question": "What does Priya drink?",
   "answer": "Priya drinks rooibos.",
   "cited": [
-    "memory:<id34>"
+    "memory:<id42>"
   ],
   "stale": false,
   "mine": true,
