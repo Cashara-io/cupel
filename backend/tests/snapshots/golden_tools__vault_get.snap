@@ -8,5 +8,6 @@ expression: stable
   "kind": "org",
   "created_at": "<ts>",
   "role": "owner",
-  "member_count": 1
+  "member_count": 1,
+  "skills_as_resources": false
 }
