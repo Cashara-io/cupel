@@ -1,6 +1,65 @@
 # Release notes
 
-## Next release
+## 2.5.0
+
+### Memory as files
+
+- **A page per entity.** Connected AI apps can list and read a markdown page for
+  each person, organisation or topic, and an index per space, as MCP resources.
+- **Skills as resources.** A space's owner can let connected apps load the skills
+  saved in it (`skill://` resources). It is off until an owner turns it on in the
+  space's panel.
+- **Download a space.** An owner can download a space as a zip of markdown files
+  from its panel (`GET /api/vaults/{id}/export.zip`). The files are plain text:
+  anyone who has them can read everything in the space.
+- **Mount it as a folder.** Cupel works with mcpfs, so a space can be read with
+  ordinary file tools. The connect guide has the steps. Tools accept
+  `deadline_ms` and refuse cleanly when there is not enough time. On newer
+  Ubuntu, `cat` prints nothing the first time a page is read; use `dd`, as the
+  guide says.
+
+### Keeping a space tidy
+
+- **Space health.** Each space has a report of what needs attention: entities
+  with no links, entities with a single fact, summaries that are stuck, facts
+  that name an entity their subject is not linked to, and likely duplicates. It
+  is in the space's panel, at `GET /api/vaults/{id}/health` and in the
+  `vault_health` tool. A background job makes it; reading it never scans.
+- **Tidy-ups you can undo.** The `dream` tool gives an AI app a worklist from
+  that report. Links and edits it makes under the run are recorded, and
+  `dream_undo`, or Undo in the space's panel, reverts them. A merge is never
+  part of a tidy-up, and no fact is created, edited or deleted by one.
+
+### Recall
+
+- **What you use ranks higher.** Entities a person opens, cites, writes to or
+  links gain heat that halves every 14 days, and recall ranks them higher for
+  that person only. "Rank what I use higher" in Settings turns it off, and so
+  does `personalise: false` on a call.
+- **Saved answers.** `answer_save` keeps an answer with the memories it cites.
+  A saved answer is not a memory and is never used as evidence. `recall` returns
+  matches in a separate `saved_answers` field, and an answer goes stale when a
+  memory it cites changes or is deleted.
+- **Optional metered decision labels** for the check that decides whether a new
+  fact replaces an old one.
+
+### Accounts and access
+
+- **Sign-up in Settings.** The operator chooses who can create an account
+  (anyone, a list of email addresses, or no one) in Settings, People. `SIGNUP`
+  and `SIGNUP_ALLOWLIST` give the starting value, and `SIGNUP_LOCKED=1` pins it.
+  With single sign-on set up, the email and password form can be hidden.
+- **Admins from provider groups.** `OIDC_ADMIN_GROUPS` makes members of the
+  named single sign-on groups instance admins (`OIDC_GROUPS_CLAIM` names the
+  claim, `groups` by default). Leaving the group removes only the rights the
+  group gave.
+- **Shared spaces without invitations.** An owner or an admin can add an
+  existing person to a shared space directly ("Add directly", or the
+  `vault_add_member` tool). `OIDC_SPACE_GROUPS` gives members of the named
+  groups access to shared spaces at their next sign-in.
+- **Connecting with a token.** Home links to Settings, Tokens, which now shows
+  this server's MCP address and three steps for connecting an app that should
+  reach only one space or only read.
 
 ### Search
 
@@ -34,6 +93,11 @@
   volume, `eunomia-backup-status`, that the backend mounts read-only. Until the
   backup service has restarted on this release the page says it cannot tell, as
   before. `GET /api/settings/backups` (admins) returns the same report.
+
+Update from Settings, Updates. Control migrations 0017 and 0018 and tenant
+migrations 0047 to 0052 run at start-up. There are no required new environment
+settings. Back up before updating, and use the pre-update backup if rolling back
+to 2.4.0.
 
 ## 2.4.0
 
