@@ -579,6 +579,15 @@ Never ask the user to paste a password, API key or token into the chat. Ask Cupe
    for example `{"op": "template", "inputs": {"key": "eu://.../stripe_api_key"}, "params": {"template": "Bearer {{key}}"}}`.
    Responses come back with the value scrubbed. You never see it, and there is no tool that shows it.
 
+### Pages to read (MCP resources)
+
+Besides tools, `/mcp` serves the memory as markdown resources, for clients that attach resources or mount a server as files. Every page is generated on each read from the same data `entities_get` returns, with no model call; nothing is stored.
+
+- `cupel://vaults/{vault_key}/entities/{table}/{key}.md`: one entity. Frontmatter (`id`, `kind`, `vault`, `aliases`, `entity_updated_at`), its observation (with "This summary is out of date." when stale), "Facts" newest first by the date Cupel was last told them, "History" (the latest 200 superseded facts), "Links" to the other entities' pages and "Properties". `{table}` is the record's table (`person`, `organisation`, `location`, `repository`, `file`, `symbol`, or `entity` for a custom kind).
+- `cupel://vaults/{vault_key}/index.md`: a space's first 2,000 entities grouped by kind, each with a description and its page URI, and the space's entity total.
+
+`resources/list` returns `eunomia://skill`, then one index per space the token can read, 500 entries per response with an opaque `nextCursor`. Entity pages are listed only when the `/mcp` URL carries `pages=N` (1 to 5,000): each space then lists its first N pages in name order (a custom kind's `kind`, then name) after its index. Without it no page is listed, and every page stays readable by URI. `resources/templates/list` returns the page URI template. A page, an index or a cursor in a space the token cannot read answers exactly like one that does not exist (`-32002`, or `-32602` for a cursor).
+
 ### Agent skills
 
 An agent can save a skill it learned (the same shape as a `SKILL.md`: a name, a description of when to use

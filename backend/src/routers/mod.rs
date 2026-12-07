@@ -27,6 +27,7 @@ pub mod tools;
 pub mod update;
 pub mod https;
 pub mod mcp;
+mod mcp_resources;
 pub mod mfa;
 pub mod recovery;
 pub mod oauth;

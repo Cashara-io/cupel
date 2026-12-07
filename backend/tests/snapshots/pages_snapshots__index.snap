@@ -1,0 +1,22 @@
+---
+source: tests/pages_snapshots.rs
+expression: "pages::render_index_md(&index)"
+---
+# Team \*space\*: index
+
+People and topics in Team \*space\*. Read a page by its URI.
+
+## person
+
+- [Ada Lovelace](cupel://vaults/team/entities/person/ada.md): Ada Lovelace is the CTO of Acme and lives in London.
+- [Bob](cupel://vaults/team/entities/person/bob.md): Summary out of date
+
+## organisation
+
+- [Acme (Pty) Ltd](cupel://vaults/team/entities/organisation/acme.md)
+
+## db
+
+- [Orders](cupel://vaults/team/entities/entity/orders.md): the orders table
+
+2503 entities in this space. The first 4 are listed here; the other 2499 can be read by their page URIs.

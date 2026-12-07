@@ -19,7 +19,7 @@
 //! ids first, same convention as `vaults::service`.
 
 use surrealdb::types::SurrealValue;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId};
@@ -119,6 +119,9 @@ struct EntityRow {
     #[serde(default)]
     #[surreal(default)]
     summary: String,
+    #[serde(default)]
+    #[surreal(default)]
+    updated_at: Option<Datetime>,
 }
 
 impl EntityRow {
@@ -184,6 +187,14 @@ struct MemoryRow {
     #[serde(default)]
     #[surreal(default)]
     version: i64,
+    /// When Cupel was last told the fact (migration 0046); `None` before it.
+    #[serde(default)]
+    #[surreal(default)]
+    asserted_at: Option<Datetime>,
+    /// When the fact happened, if known.
+    #[serde(default)]
+    #[surreal(default)]
+    occurred_at: Option<Datetime>,
 }
 
 fn default_memory_type() -> String {
@@ -1493,6 +1504,17 @@ async fn merge_rows(db: &OrgDb, winner: &RecordId, loser: &RecordId, add_aliases
 /// vault. Every row carries `owner_email` -- who wrote it -- since in a
 /// shared vault that's no longer implied by who's asking.
 pub async fn get_entity(db: &OrgDb, control: &ControlDb, owner: &RecordId, entity_id: &RecordId) -> AppResult<Option<EntityDetail>> {
+    Ok(load_detail(db, control, owner, entity_id).await?.map(|p| p.detail))
+}
+
+/// What [`get_entity`] reads, before it is shaped: the entity row, its memory rows and the output.
+struct DetailParts {
+    row: EntityRow,
+    memories: Vec<MemoryRow>,
+    detail: EntityDetail,
+}
+
+async fn load_detail(db: &OrgDb, control: &ControlDb, owner: &RecordId, entity_id: &RecordId) -> AppResult<Option<DetailParts>> {
     let Some(row) = select_entity(db, entity_id).await? else { return Ok(None) };
     if !accessible(db, owner, &row.vault, Action::ReadMemories).await? {
         return Ok(None);
@@ -1533,7 +1555,7 @@ pub async fn get_entity(db: &OrgDb, control: &ControlDb, owner: &RecordId, entit
             .map(|r| relation_out(r, Some("in"), r.owner.as_ref().and_then(|o| emails.get(&o.to_string()).cloned()))),
     );
 
-    Ok(Some(EntityDetail {
+    let detail = EntityDetail {
         id: entity_id.to_string(),
         kind: row.kind(),
         name: row.name.clone(),
@@ -1543,7 +1565,95 @@ pub async fn get_entity(db: &OrgDb, control: &ControlDb, owner: &RecordId, entit
         memory: memory_out_rows,
         relations,
         properties,
-    }))
+    };
+    Ok(Some(DetailParts { row, memories, detail }))
+}
+
+/// One memory of an [`EntityPage`]: what `entities_get` returns for it, plus the two fact dates.
+#[derive(Debug, Clone)]
+pub struct PageMemory {
+    pub memory: MemoryOut,
+    /// When Cupel was last told the fact: `asserted_at`, else `updated_at`, else `created_at`. What a
+    /// page orders by.
+    pub told_at: chrono::DateTime<chrono::Utc>,
+    /// When Cupel was last told the fact (RFC 3339), if recorded.
+    pub asserted_at: Option<String>,
+    /// When the fact happened (RFC 3339), if known.
+    pub occurred_at: Option<String>,
+}
+
+/// The other end of a relation: enough to link to its page.
+#[derive(Debug, Clone)]
+pub struct RelatedEntity {
+    pub id: RecordId,
+    pub kind: String,
+    pub name: String,
+}
+
+/// Everything a markdown page of one entity shows (`entities::pages::render_entity_md`): what
+/// [`get_entity`] returns, plus the entity's vault and update time, each memory's fact dates, and the
+/// name and kind of the other end of every relation.
+#[derive(Debug, Clone)]
+pub struct EntityPage {
+    pub detail: EntityDetail,
+    pub vault: RecordId,
+    /// The entity row's `updated_at` (RFC 3339).
+    pub updated_at: Option<String>,
+    pub memory: Vec<PageMemory>,
+    /// By the other entity's id string.
+    pub related: HashMap<String, RelatedEntity>,
+}
+
+fn rfc3339(d: &Datetime) -> String {
+    (*d).into_inner().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+/// [`get_entity`] shaped for a page: `None` if the entity does not exist or `owner` cannot read its
+/// vault. The other entity of each relation is looked up with one query per entity table.
+pub async fn load_entity_page(db: &OrgDb, control: &ControlDb, owner: &RecordId, entity_id: &RecordId) -> AppResult<Option<EntityPage>> {
+    let Some(DetailParts { row, memories, detail }) = load_detail(db, control, owner, entity_id).await? else { return Ok(None) };
+    let memory = memories
+        .iter()
+        .zip(&detail.memory)
+        .map(|(m, out)| PageMemory {
+            told_at: m.asserted_at.or(m.updated_at).unwrap_or(m.created_at).into_inner(),
+            memory: out.clone(), asserted_at: m.asserted_at.as_ref().map(rfc3339), occurred_at: m.occurred_at.as_ref().map(rfc3339) })
+        .collect();
+
+    let mut by_table: BTreeMap<String, Vec<RecordId>> = BTreeMap::new();
+    for r in &detail.relations {
+        let other = if r.direction.as_deref() == Some("in") { &r.in_ } else { &r.out_ };
+        if let Ok(rid) = crate::rid::parse(other) {
+            let ids = by_table.entry(rid.table().to_string()).or_default();
+            if !ids.contains(&rid) {
+                ids.push(rid);
+            }
+        }
+    }
+    let mut related = HashMap::new();
+    for (table, ids) in by_table {
+        let Some(table) = ENTITY_TABLES.iter().find(|t| **t == table) else { continue };
+        #[derive(Deserialize, SurrealValue)]
+        struct Row {
+            id: RecordId,
+            #[serde(default)]
+            #[surreal(default)]
+            kind: Option<String>,
+            #[serde(default)]
+            #[surreal(default)]
+            name: String,
+        }
+        let res = q::related_names(db, table).bind(("ids", ids)).bind(("vault", row.vault.clone())).await;
+        let rows: Vec<Row> = match res {
+            Err(e) if no_custom_table(&e) => Vec::new(),
+            res => res?.take(0)?,
+        };
+        for r in rows {
+            let kind = r.kind.unwrap_or_else(|| r.id.table().to_string());
+            related.insert(r.id.to_string(), RelatedEntity { id: r.id, kind, name: r.name });
+        }
+    }
+    Ok(Some(EntityPage { vault: row.vault.clone(), updated_at: row.updated_at.as_ref().map(rfc3339), memory, related, detail }))
 }
 
 /// Where each of `kinds` lives: its table, plus the `kind` to filter [`CUSTOM_TABLE`] by. `None` is

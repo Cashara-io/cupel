@@ -99,6 +99,13 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
         return ([(header::WWW_AUTHENTICATE, crate::oauth::www_authenticate(&state.settings, presented))], err).into_response();
     };
 
+    // `pages=N` on the URL: how many entity pages `resources/list` lists per space
+    let uri = request.uri().to_string();
+    let pages = match super::mcp_resources::parse_pages(uri.split_once('?').map(|(_, query)| query)) {
+        Ok(pages) => pages,
+        Err(error) => return error.into_response(),
+    };
+
     let can_upload = super::upload_body::allowed();
     let normal_limit = crate::max_body_bytes();
     let limit = if can_upload { upload_limit(&state) } else { normal_limit };
@@ -176,17 +183,17 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
     // tool calls in this request are counted under the client's MCP session, when it sent one
     let session = crate::usage::session_from_header(headers.get("mcp-session-id").and_then(|v| v.to_str().ok()));
     let meter = meter.map(|Extension(m)| m);
-    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond(&state, &user, &message, initializing))).await
+    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond(&state, &user, &message, initializing, pages))).await
 }
 
 /// Handles the (already validated) message or batch and builds the HTTP reply; a successful
 /// `initialize` gets a session id ([`new_session_id`]).
-async fn respond(state: &AppState, user: &User, message: &Value, initializing: bool) -> Response {
+async fn respond(state: &AppState, user: &User, message: &Value, initializing: bool, pages: Option<usize>) -> Response {
     let replies: Vec<Value> = match message {
         Value::Array(batch) if !batch.is_empty() => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = handle_message(state, user, m).await {
+                if let Some(r) = handle_message(state, user, m, pages).await {
                     out.push(r);
                 }
             }
@@ -195,7 +202,7 @@ async fn respond(state: &AppState, user: &User, message: &Value, initializing: b
             }
             return Json(Value::Array(out)).into_response();
         }
-        m => handle_message(state, user, m).await.into_iter().collect(),
+        m => handle_message(state, user, m, pages).await.into_iter().collect(),
     };
     match replies.into_iter().next() {
         Some(reply) if initializing && reply.get("result").is_some() => {
@@ -322,7 +329,7 @@ pub(crate) fn origin_allowed(headers: &HeaderMap, cors_allowed_origins: &str) ->
 
 /// One JSON-RPC message in, `Some(response)` for a request, `None` for a
 /// notification or a response from the client.
-async fn handle_message(state: &AppState, user: &User, message: &Value) -> Option<Value> {
+async fn handle_message(state: &AppState, user: &User, message: &Value, pages: Option<usize>) -> Option<Value> {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // A client response (result/error) needs no reply; anything else is malformed.
         if message.get("result").is_some() || message.get("error").is_some() {
@@ -350,17 +357,24 @@ async fn handle_message(state: &AppState, user: &User, message: &Value) -> Optio
             result_response(id, json!({ "prompts": prompts }))
         }
         "resources/list" => {
-            let resources: Vec<Value> = may_read_skill()
-                .then(|| json!({ "uri": SKILL_URI, "name": SKILL_PROMPT, "title": concat!(crate::product_name!(), " memory skill"), "description": SKILL_DESCRIPTION, "mimeType": "text/markdown" }))
-                .into_iter()
-                .collect();
-            result_response(id, json!({ "resources": resources }))
+            let skill = may_read_skill()
+                .then(|| json!({ "uri": SKILL_URI, "name": SKILL_PROMPT, "title": concat!(crate::product_name!(), " memory skill"), "description": SKILL_DESCRIPTION, "mimeType": "text/markdown" }));
+            super::mcp_resources::list(state, user, id, &params, pages, skill).await
+        }
+        "resources/templates/list" => result_response(id, super::mcp_resources::templates()),
+        "resources/read" if params.get("uri").and_then(Value::as_str).is_some_and(|u| u != SKILL_URI) => {
+            if !may_read_skill() {
+                return Some(error_response(id, -32602, ErrorCode::AuthScope, "this token lacks the memory:read scope"));
+            }
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or_default();
+            super::mcp_resources::read(state, user, id, uri).await
         }
         "prompts/get" | "resources/read" => {
             let (key, wanted, unknown) = if method == "prompts/get" { ("name", SKILL_PROMPT, -32602) } else { ("uri", SKILL_URI, -32002) };
             let asked = params.get(key).and_then(Value::as_str).unwrap_or_default();
             if asked != wanted {
-                return Some(error_response(id, unknown, ErrorCode::ResourceNotFound, &format!("Unknown {key}: {asked}")));
+                let message = if method == "prompts/get" { format!("Unknown {key}: {asked}") } else { "Resource not found".to_string() };
+                return Some(error_response(id, unknown, ErrorCode::ResourceNotFound, &message));
             }
             if !may_read_skill() {
                 return Some(error_response(id, -32602, ErrorCode::AuthScope, "this token lacks the memory:read scope"));
@@ -502,12 +516,12 @@ async fn call_tool(state: &AppState, user: &User, id: Value, params: &Value) -> 
     result_response(id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
 }
 
-fn result_response(id: Value, result: Value) -> Value {
+pub(super) fn result_response(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
 /// JSON-RPC protocol error; `data` carries the same stable `code` and `trace_id` as REST errors.
-fn error_response(id: Value, code: i64, app_code: ErrorCode, message: &str) -> Value {
+pub(super) fn error_response(id: Value, code: i64, app_code: ErrorCode, message: &str) -> Value {
     let data = json!({ "code": app_code.as_str(), "trace_id": crate::telemetry::current_trace_id() });
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message, "data": data } })
 }
@@ -617,8 +631,11 @@ mod tests {
         let list = |method: &'static str| rpc(json!({ "jsonrpc": "2.0", "id": 1, "method": method }));
         let p = crate::authz::as_system(list("prompts/list")).await.unwrap();
         assert_eq!(p["result"]["prompts"][0]["name"], SKILL_PROMPT);
+        // the skill resource is listed first, followed by the spaces' indexes read from the database
+        // (`auth_scopes.rs` covers that listing); with no database to read them from, a credential that may
+        // read gets an error, never a list that silently lacks its spaces
         let r = crate::authz::as_system(list("resources/list")).await.unwrap();
-        assert_eq!(r["result"]["resources"][0]["uri"], SKILL_URI);
+        assert_eq!(r["error"]["code"], -32603, "{r}");
         // no credential in scope (as for a token without memory:read): nothing offered, and get is refused
         assert_eq!(list("prompts/list").await.unwrap()["result"]["prompts"], json!([]));
         assert_eq!(list("resources/list").await.unwrap()["result"]["resources"], json!([]));
@@ -675,7 +692,7 @@ mod tests {
     }
 
     async fn rpc(message: Value) -> Option<Value> {
-        handle_message(&test_state().await, &user(), &message).await
+        handle_message(&test_state().await, &user(), &message, None).await
     }
 
     #[tokio::test]

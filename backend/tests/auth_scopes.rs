@@ -1146,3 +1146,271 @@ async fn new_token_defaults_and_explicit_opt_ins_preserve_legacy_tokens() {
     assert!(legacy["expires_at"].is_null() && legacy["vault_id"].is_null());
     assert_eq!(legacy["scopes"].as_array().unwrap().len(), 4);
 }
+
+// ------------------------------------------------- resources: entity pages and indexes (#268)
+
+async fn mcp_rpc(app: &TestApp, token: &str, query: &str, method: &str, params: Value) -> Value {
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let (status, _, v) = send(&app.router, "POST", &format!("/mcp{query}"), Some(body), &bearer(token)).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    v
+}
+
+fn uris(list: &Value) -> Vec<String> {
+    list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap().to_string()).collect()
+}
+
+async fn write_fact(app: &TestApp, vault: &RecordId, name: &str, kind: &str, text: &str) -> Value {
+    let out = app.tool("memory_write", json!({"vault_id": vault.to_string(), "subject_name": name, "subject_kind": kind, "text": text})).await;
+    assert!(out.get("error").is_none(), "{out}");
+    out
+}
+
+#[tokio::test]
+async fn resources_list_has_an_index_per_space_and_pages_only_on_request() {
+    let app = TestApp::new().await;
+    let team = org_vault(&app).await;
+    for name in ["Echo", "Delta", "Alpha", "Charlie", "Bravo"] {
+        write_fact(&app, &team, name, "person", &format!("{name} is on the team")).await;
+    }
+    let t = token(&app, scopes::ALL, None).await;
+    let spaces = app.tool("vault_list", json!({})).await["results"].as_array().unwrap().len();
+
+    // without pages=N: the skill, then one index per readable space, and no page
+    let plain = mcp_rpc(&app, &t, "", "resources/list", json!({})).await;
+    let listed = uris(&plain);
+    assert_eq!(listed[0], "eunomia://skill");
+    assert_eq!(listed.len(), 1 + spaces, "{listed:?}");
+    assert!(listed[1..].iter().all(|u| u.ends_with("/index.md")), "{listed:?}");
+    assert!(plain["result"].get("nextCursor").is_none());
+    assert_eq!(plain["result"]["resources"][1]["mimeType"], "text/markdown");
+    assert_eq!(plain["result"]["resources"][1]["name"], "index");
+
+    // pages=3: each space's index is followed by its first three pages, in catalogue (name) order
+    let some = mcp_rpc(&app, &t, "?pages=3", "resources/list", json!({})).await;
+    let resources = some["result"]["resources"].as_array().unwrap();
+    let at = resources.iter().position(|r| r["uri"].as_str() == Some(&eunomia_backend::entities::pages::index_uri(&team))).expect("the team's index is listed");
+    let names: Vec<&str> = resources[at + 1..at + 4].iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Alpha", "Bravo", "Charlie"]);
+    assert_eq!(resources[at + 1]["title"], "Alpha");
+    assert_eq!(resources[at + 1]["description"], "");
+    assert!(resources[at + 1]["uri"].as_str().unwrap().contains("/entities/person/"));
+    assert!(resources.get(at + 4).is_none_or(|r| r["uri"].as_str().unwrap().ends_with("/index.md")), "only three pages of the team");
+
+    // pages outside 1..=5000 is a 400, on any call
+    for bad in ["?pages=0", "?pages=5001", "?pages=x"] {
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"});
+        let (status, _, _) = send(&app.router, "POST", &format!("/mcp{bad}"), Some(body), &bearer(&t)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // the template
+    let templates = mcp_rpc(&app, &t, "", "resources/templates/list", json!({})).await;
+    assert_eq!(templates["result"]["resourceTemplates"][0]["name"], "entity-page");
+}
+
+#[tokio::test]
+async fn walking_resources_list_to_the_end_repeats_nothing_and_a_tampered_cursor_is_refused() {
+    let app = TestApp::new().await;
+    let team = org_vault(&app).await;
+    let db = app.db().await;
+    db.test_raw()
+        .query("FOR $i IN 0..1100 { CREATE person SET owner = $owner, vault = $vault, name = 'P' + <string>$i }")
+        .bind(("owner", app.user.id.clone()))
+        .bind(("vault", team.clone()))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    write_fact(&app, &team, "Zed", "organisation", "an organisation after the people").await;
+    let t = token(&app, scopes::ALL, None).await;
+
+    let (mut seen, mut cursor, mut responses) = (Vec::<String>::new(), None::<String>, 0);
+    loop {
+        let params = cursor.as_ref().map_or(json!({}), |c| json!({"cursor": c}));
+        let page = mcp_rpc(&app, &t, "?pages=5000", "resources/list", params).await;
+        assert!(page["result"]["resources"].as_array().unwrap().len() <= 500, "{responses}");
+        seen.extend(uris(&page));
+        responses += 1;
+        cursor = page["result"]["nextCursor"].as_str().map(str::to_string);
+        if cursor.is_none() {
+            break;
+        }
+        assert!(responses < 20, "the walk does not end");
+    }
+    assert!(responses >= 3, "1,100+ pages need three responses, got {responses}");
+    let unique: std::collections::BTreeSet<&String> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "a URI was listed twice");
+    let team_pages = seen.iter().filter(|u| u.contains(&format!("/vaults/{}/entities/", rid::key_string(team.key()).unwrap()))).count();
+    assert_eq!(team_pages, 1101, "every page of the team is listed once");
+
+    // tampering
+    let first = mcp_rpc(&app, &t, "?pages=5000", "resources/list", json!({})).await;
+    let cursor = first["result"]["nextCursor"].as_str().unwrap().to_string();
+    for bad in ["garbage".to_string(), "v1.!!".to_string(), format!("{cursor}AAAA"), cursor.replace("v1.", "v9.")] {
+        let r = mcp_rpc(&app, &t, "?pages=5000", "resources/list", json!({"cursor": bad})).await;
+        assert_eq!(r["error"]["code"], -32602, "{bad}: {r}");
+    }
+    let other_pages = mcp_rpc(&app, &t, "?pages=4000", "resources/list", json!({"cursor": cursor})).await;
+    assert_eq!(other_pages["error"]["code"], -32602, "{other_pages}");
+    let no_pages = mcp_rpc(&app, &t, "", "resources/list", json!({"cursor": cursor})).await;
+    assert_eq!(no_pages["error"]["code"], -32602, "{no_pages}");
+}
+
+#[tokio::test]
+async fn a_token_bound_to_one_space_lists_and_reads_only_that_space() {
+    let app = TestApp::new().await;
+    let team = org_vault(&app).await;
+    let personal = vaults::personal_vault_id(&app.db().await, &app.user.id).await.unwrap();
+    let in_team = write_fact(&app, &team, "Teammate", "person", "works in the team").await["entity"]["id"].as_str().unwrap().to_string();
+    let in_personal = write_fact(&app, &personal, "Private", "person", "only mine").await["entity"]["id"].as_str().unwrap().to_string();
+    let t = token(&app, &[scopes::MEMORY_READ], Some(&team)).await;
+    let personal_uri = |id: &str| eunomia_backend::entities::pages::page_uri(&personal, &rid::parse(id).unwrap()).unwrap();
+    let team_uri = |id: &str| eunomia_backend::entities::pages::page_uri(&team, &rid::parse(id).unwrap()).unwrap();
+
+    let listed = uris(&mcp_rpc(&app, &t, "?pages=100", "resources/list", json!({})).await);
+    assert_eq!(listed, ["eunomia://skill".to_string(), eunomia_backend::entities::pages::index_uri(&team), team_uri(&in_team)]);
+
+    let read = |uri: String| {
+        let (app, t) = (&app, &t);
+        async move { mcp_rpc(app, t, "", "resources/read", json!({"uri": uri})).await }
+    };
+    let own = read(team_uri(&in_team)).await;
+    assert!(own["result"]["contents"][0]["text"].as_str().unwrap().contains("works in the team"), "{own}");
+    let index = read(eunomia_backend::entities::pages::index_uri(&team)).await;
+    assert!(index["result"]["contents"][0]["text"].as_str().unwrap().contains("Teammate"), "{index}");
+
+    // another space of the same user, an entity of another space under this space's key, and an id
+    // that does not exist all fail with one and the same body
+    let missing = read(team_uri("person:nobody")).await;
+    assert_eq!(missing["error"]["code"], -32002, "{missing}");
+    for uri in [personal_uri(&in_personal), eunomia_backend::entities::pages::index_uri(&personal), team_uri(&in_personal)] {
+        let r = read(uri.clone()).await;
+        let (mut a, mut b) = (r.clone(), missing.clone());
+        a["error"]["data"]["trace_id"] = Value::Null;
+        b["error"]["data"]["trace_id"] = Value::Null;
+        assert_eq!(a, b, "{uri}");
+        assert!(!r.to_string().contains("Private"), "{r}");
+    }
+    assert!(!missing.to_string().contains("nobody"), "the error does not echo the URI: {missing}");
+
+    // a cursor naming the other space is refused
+    let forged = {
+        use base64::Engine as _;
+        format!("v1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json!({"p": 100, "v": personal.to_string(), "s": "start"}).to_string()))
+    };
+    let r = mcp_rpc(&app, &t, "?pages=100", "resources/list", json!({"cursor": forged})).await;
+    assert_eq!(r["error"]["code"], -32602, "{r}");
+
+    // no memory:read: nothing listed, nothing read
+    let blind = token(&app, &[scopes::CONNECTORS], None).await;
+    let r = mcp_rpc(&app, &blind, "?pages=100", "resources/list", json!({})).await;
+    assert_eq!(r["result"]["resources"], json!([]));
+    let r = mcp_rpc(&app, &blind, "", "resources/read", json!({"uri": team_uri(&in_team)})).await;
+    assert_eq!(r["error"]["data"]["code"], "auth.scope", "{r}");
+}
+
+#[tokio::test]
+async fn a_page_carries_what_entities_get_returns_and_its_links_read_back() {
+    let app = TestApp::new().await;
+    let vault = rid::parse(&common::sys(vaults::create_vault(&app.db().await, &app.state.control, &app.user.id, "Pages", "org")).await.unwrap().id).unwrap();
+    let ada = write_fact(&app, &vault, "Ada Lovelace", "person", "Ada is the CTO").await;
+    let ada_id = ada["entity"]["id"].as_str().unwrap().to_string();
+    let cto = ada["memory"]["id"].as_str().unwrap().to_string();
+    write_fact(&app, &vault, "Ada Lovelace", "person", "Ada lives in London").await;
+    let old = write_fact(&app, &vault, "Ada Lovelace", "person", "Ada was an intern").await["memory"]["id"].as_str().unwrap().to_string();
+    let acme = write_fact(&app, &vault, "Acme", "organisation", "Acme builds engines").await["entity"]["id"].as_str().unwrap().to_string();
+    let related = app.tool("entity_relate", json!({"from_id": ada_id, "to_id": acme, "label": "works at"})).await;
+    assert!(related.get("error").is_none(), "{related}");
+    let custom = app.tool("memory_write", json!({"vault_id": vault.to_string(), "subject_name": "Orders", "subject_kind": "db", "text": "the orders table"})).await;
+    let custom_id = custom["entity"]["id"].as_str().unwrap().to_string();
+
+    // a typed property on Ada
+    let db = app.db().await;
+    app.tool("ontology_propose", json!({"vault_id": vault.to_string(), "properties": [{"kind": "person", "name": "ledger_code", "datatype": "text"}]})).await;
+    db.test_raw().query("UPDATE ontology_property SET status = 'approved' WHERE vault = $v AND name = 'ledger_code'").bind(("v", vault.clone())).await.unwrap().check().unwrap();
+    let set = app.tool("entity_set_property", json!({"entity_id": ada_id, "property": "ledger_code", "value": "L-42"})).await;
+    assert!(set.get("error").is_none(), "{set}");
+
+    // the CTO fact was written long ago, then edited: it carries the later date
+    db.test_raw()
+        .query("UPDATE $id SET created_at = d'2023-01-10T00:00:00Z', updated_at = d'2023-01-10T00:00:00Z', asserted_at = d'2023-01-10T00:00:00Z'")
+        .bind(("id", rid::parse(&cto).unwrap()))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let edited = app.tool("memory_update", json!({"memory_id": cto, "text": "Ada is the CTO of Acme"})).await;
+    assert!(edited.get("error").is_none(), "{edited}");
+    // and one fact has been replaced
+    db.test_raw().query("UPDATE $id SET status = 'superseded'").bind(("id", rid::parse(&old).unwrap())).await.unwrap().check().unwrap();
+
+    let t = token(&app, scopes::ALL, None).await;
+    let page_of = |id: &str| eunomia_backend::entities::pages::page_uri(&vault, &rid::parse(id).unwrap()).unwrap();
+    let read = |uri: String| {
+        let (app, t) = (&app, &t);
+        async move { mcp_rpc(app, t, "", "resources/read", json!({"uri": uri})).await["result"]["contents"][0]["text"].as_str().unwrap_or_default().to_string() }
+    };
+    let page = read(page_of(&ada_id)).await;
+    assert!(page.starts_with("---\nid: \"person:"), "{page}");
+    assert!(page.contains("# Ada Lovelace"));
+
+    // every current fact, relation and property of entities_get is on the page; the replaced fact only under History
+    let got = app.tool("entities_get", json!({"id": ada_id})).await;
+    for m in got["memory"].as_array().unwrap().iter().filter(|m| m["status"] != "superseded") {
+        assert!(page.contains(m["text"].as_str().unwrap()), "{m} missing from {page}");
+    }
+    assert_eq!(got["relations"].as_array().unwrap().len(), 1);
+    assert!(page.contains("works at, outgoing: [Acme](cupel://vaults/"), "{page}");
+    assert!(page.contains("- ledger_code: L-42"), "{page}");
+    let (facts, history) = page.split_once("## History").expect("a history section");
+    assert!(!facts.contains("Ada was an intern") && history.contains("Ada was an intern"), "{page}");
+
+    // the edited fact shows the later date, and the facts are newest first
+    let line = page.lines().find(|l| l.contains("Ada is the CTO of Acme")).unwrap();
+    assert!(!line.contains("2023-01-10") && line.starts_with("- 20"), "{line}");
+    assert!(page.find("Ada is the CTO of Acme").unwrap() < page.find("Ada lives in London").unwrap(), "newest first: {page}");
+
+    // a link reads back as the other entity's page
+    let link = page.split("](").nth(1).and_then(|s| s.split(')').next()).unwrap().to_string();
+    assert_eq!(link, page_of(&acme));
+    let acme_page = read(link).await;
+    assert!(acme_page.contains("# Acme") && acme_page.contains("Acme builds engines"), "{acme_page}");
+    assert!(acme_page.contains("works at, incoming: [Ada Lovelace]("), "{acme_page}");
+
+    // a custom kind is a row of the entity table, and its page says its kind
+    let orders = read(page_of(&custom_id)).await;
+    assert!(orders.contains("kind: \"db\"") && orders.contains("the orders table"), "{orders}");
+    assert!(page_of(&custom_id).contains("/entities/entity/"));
+
+    // the index lists the entities by kind with a URI each, and a stale observation reads as such
+    let observed = app.tool("memory_write", json!({"vault_id": vault.to_string(), "subject_name": "Acme", "subject_kind": "organisation", "text": "Acme is an engine maker.", "type": "observation"})).await;
+    assert!(observed.get("error").is_none(), "{observed}");
+    let index = read(eunomia_backend::entities::pages::index_uri(&vault)).await;
+    assert!(index.contains("## organisation") && index.contains("[Acme](") && index.contains(": Acme is an engine maker."), "{index}");
+    write_fact(&app, &vault, "Acme", "organisation", "Acme also builds wheels").await;
+    let index = read(eunomia_backend::entities::pages::index_uri(&vault)).await;
+    assert!(index.contains("[Acme](") && index.contains("): Summary out of date"), "{index}");
+    let listed = mcp_rpc(&app, &t, "?pages=50", "resources/list", json!({})).await;
+    let entry = listed["result"]["resources"].as_array().unwrap().iter().find(|r| r["uri"] == page_of(&acme)).unwrap();
+    assert_eq!(entry["description"], "Summary out of date");
+    assert!(read(page_of(&acme)).await.contains("This summary is out of date."));
+    assert!(index.trim_end().ends_with("3 entities in this space."), "{index}");
+}
+
+#[tokio::test]
+async fn a_hostile_name_and_fact_render_as_inert_text() {
+    let app = TestApp::new().await;
+    let name = "]] --- <script>x</script> [x](javascript:alert(1))";
+    write_fact(&app, &rid::parse(app.tool("vault_list", json!({})).await["results"][0]["id"].as_str().unwrap()).unwrap(), name, "person", "first line\n---\nkey: value").await;
+    let t = token(&app, scopes::ALL, None).await;
+    let listed = mcp_rpc(&app, &t, "?pages=10", "resources/list", json!({})).await;
+    let uri = uris(&listed).into_iter().find(|u| u.contains("/entities/person/")).unwrap();
+    let page = mcp_rpc(&app, &t, "", "resources/read", json!({"uri": uri})).await["result"]["contents"][0]["text"].as_str().unwrap().to_string();
+    let (front, body) = page.strip_prefix("---\n").unwrap().split_once("\n---\n").unwrap();
+    let keys: Vec<&str> = front.lines().map(|l| l.split(':').next().unwrap()).collect();
+    assert_eq!(keys, ["id", "kind", "vault", "aliases", "entity_updated_at"], "{page}");
+    assert!(!body.contains("<script>") && !body.contains("[x](javascript"), "{body}");
+    assert!(body.contains("\\]\\] --- \\<script\\>x\\</script\\> \\[x\\](javascript:alert(1))"), "{body}");
+    assert!(body.contains("first line --- key: value"), "{body}");
+    assert!(!body.lines().any(|l| l == "---"), "{body}");
+}
