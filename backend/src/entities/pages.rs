@@ -172,7 +172,7 @@ fn escape_paragraph(s: &str) -> String {
 
 /// A JSON string with the line separators JSON allows raw but YAML folds written as escapes: a valid
 /// double-quoted YAML scalar that cannot close or extend the frontmatter block.
-fn yaml_string(s: &str) -> String {
+pub(crate) fn yaml_string(s: &str) -> String {
     let json = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
     json.replace('\u{85}', "\\u0085").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }

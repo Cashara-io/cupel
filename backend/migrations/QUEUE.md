@@ -39,6 +39,7 @@ Control set: 0007 indexes secret audit queries; 0008 adds admin and suspension t
 | tenant | 0044 | audit_chain | Compliance PR03 (audit chain, access reviews) | #245 | locked |
 | tenant | 0045 | erasure | Lane C: subject export and erasure (compliance PR08) | #246 | locked |
 | tenant | 0046 | fact_dates | Memory T1 (fact dates) | #249 | locked |
+| tenant | 0051 | skills_as_resources | MCP resources: skills (#269) | #269 | locked |
 | control | 0007 | secret_audit_index | L3 Broker | #123 (#122), 2.0.9 | merged |
 | control | 0008 | user_admin_suspend | Admin (#144) | #162, 2.0.9 | merged |
 | control | 0009 | mfa | Compliance PR04 (enforced MFA) | #244 | locked |

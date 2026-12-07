@@ -3993,6 +3993,20 @@ export type Similarity = {
     space: string;
 };
 
+export type SkillsAsResourcesBody = {
+    /**
+     * Whether connected AI apps may load the skills this space's owners saved.
+     */
+    on: boolean;
+};
+
+export type SkillsAsResourcesOut = {
+    /**
+     * The setting after the change.
+     */
+    on: boolean;
+};
+
 /**
  * A name whose rejected kind cannot be reused.
  */
@@ -4482,6 +4496,10 @@ export type VaultWithRole = {
     kind: string;
     name: string;
     role: string;
+    /**
+     * Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser).
+     */
+    skills_as_resources: boolean;
 };
 
 export type VerifyOut = {
@@ -10396,6 +10414,30 @@ export type DeleteVaultShareCodeResponses = {
 };
 
 export type DeleteVaultShareCodeResponse = DeleteVaultShareCodeResponses[keyof DeleteVaultShareCodeResponses];
+
+export type SetVaultSkillsAsResourcesData = {
+    body: SkillsAsResourcesBody;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/skills-as-resources';
+};
+
+export type SetVaultSkillsAsResourcesErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SetVaultSkillsAsResourcesError = SetVaultSkillsAsResourcesErrors[keyof SetVaultSkillsAsResourcesErrors];
+
+export type SetVaultSkillsAsResourcesResponses = {
+    200: SkillsAsResourcesOut;
+};
+
+export type SetVaultSkillsAsResourcesResponse = SetVaultSkillsAsResourcesResponses[keyof SetVaultSkillsAsResourcesResponses];
 
 export type TransferOwnershipData = {
     body: TransferRequest;

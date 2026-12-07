@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/vaults/merge", post(merge_vaults))
         .route("/vaults/{vault_id}", patch(rename_vault).delete(delete_vault))
         .route("/vaults/{vault_id}/clone", post(clone_vault))
+        .route("/vaults/{vault_id}/skills-as-resources", post(set_skills_as_resources))
         .route("/vaults/{vault_id}/members", get(list_members).post(invite_member))
         .route("/vaults/{vault_id}/members/{email}", axum::routing::delete(remove_member))
         .route("/vaults/{vault_id}/members/{email}/role", axum::routing::put(set_member_role))
@@ -489,8 +490,39 @@ async fn repair_integrity(State(state): State<AppState>, user: User, Path(vault_
     Ok(Json(crate::integrity::repair(&state.db, &user.id, &rid).await?))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+struct SkillsAsResourcesBody {
+    /// Whether connected AI apps may load the skills this space's owners saved.
+    on: bool,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+struct SkillsAsResourcesOut {
+    /// The setting after the change.
+    on: bool,
+}
+
+#[utoipa::path(
+    operation_id = "setVaultSkillsAsResources",
+    post,
+    path = "/api/vaults/{vault_id}/skills-as-resources",
+    tag = "vaults",
+    summary = "Let connected AI apps load this space's owners' skills as resources (owner, browser session only)",
+    params(("vault_id" = String, Path)),
+    request_body = SkillsAsResourcesBody,
+    responses((status = 200, body = SkillsAsResourcesOut), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = [])),
+)]
+async fn set_skills_as_resources(State(state): State<AppState>, user: User, Path(vault_id): Path<String>, Json(body): Json<SkillsAsResourcesBody>) -> AppResult<Json<SkillsAsResourcesOut>> {
+    let state = state.org(&user.org).await?;
+    let rid = parse_vault_id(&vault_id)?;
+    let on = service::set_skills_as_resources(&state.db, &state.control, &user.id, &rid, body.on).await?;
+    Ok(Json(SkillsAsResourcesOut { on }))
+}
+
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(
+    set_skills_as_resources,
     list_vaults,
     create_vault,
     list_invitations,

@@ -11929,6 +11929,62 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/skills-as-resources": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Let connected AI apps load this space's owners' skills as resources (owner, browser session only)",
+        "operationId": "setVaultSkillsAsResources",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillsAsResourcesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillsAsResourcesOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/transfer": {
       "post": {
         "tags": [
@@ -21095,6 +21151,30 @@
           }
         }
       },
+      "SkillsAsResourcesBody": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether connected AI apps may load the skills this space's owners saved."
+          }
+        }
+      },
+      "SkillsAsResourcesOut": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "The setting after the change."
+          }
+        }
+      },
       "SkippedTarget": {
         "type": "object",
         "description": "A name whose rejected kind cannot be reused.",
@@ -22417,7 +22497,8 @@
           "id",
           "name",
           "kind",
-          "role"
+          "role",
+          "skills_as_resources"
         ],
         "properties": {
           "created_at": {
@@ -22440,6 +22521,10 @@
           },
           "role": {
             "type": "string"
+          },
+          "skills_as_resources": {
+            "type": "boolean",
+            "description": "Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser)."
           }
         }
       },

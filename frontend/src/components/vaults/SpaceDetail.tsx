@@ -24,6 +24,7 @@ import {
   useRenameVault,
   usePendingInvites,
   useSetMemberRole,
+  useSetSkillsAsResources,
   useVaultCounts,
   useVaultMembers,
 } from "@/lib/queries/vaults";
@@ -50,6 +51,44 @@ const ROLE_OPTIONS = [
   { value: "member", label: "Member" },
   { value: "owner", label: "Owner" },
 ];
+
+/** An owner's switch: whether connected AI apps may load the skills this space's owners saved. */
+function SkillsAsResourcesSwitch({ vault }: { vault: Vault }) {
+  const setSkills = useSetSkillsAsResources();
+  const [error, setError] = useState<Failure | null>(null);
+  const on = vault.skills_as_resources === true;
+  async function toggle(next: boolean) {
+    setError(null);
+    try {
+      await setSkills.mutateAsync({ id: vault.id, on: next });
+    } catch (e) {
+      setError(failure(e, "Could not change that. Try again."));
+    }
+  }
+  return (
+    <section className="px-5 sm:px-6 py-5 flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)" }} aria-label="Skills for AI apps">
+      <label htmlFor={`skills-as-resources-${vault.id}`} className="flex items-start gap-3 max-w-[68ch] cursor-pointer">
+        <input
+          id={`skills-as-resources-${vault.id}`}
+          type="checkbox"
+          role="switch"
+          className="mt-1"
+          style={{ accentColor: "var(--accent)" }}
+          checked={on}
+          disabled={setSkills.isPending}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-body font-medium">Share skills with connected AI apps</span>
+          <span className="text-detail" style={{ color: "var(--ink-dim)" }}>
+            Allows connected AI apps to load skills that this space&apos;s owners saved.
+          </span>
+        </span>
+      </label>
+      {error && <ErrorLine error={error} />}
+    </section>
+  );
+}
 
 export default function SpaceDetail({
   vault,
@@ -395,6 +434,8 @@ export default function SpaceDetail({
       )}
 
       <OntologySection vault={vault} />
+
+      {isOwner && <SkillsAsResourcesSwitch vault={vault} />}
 
       <PeerSharing vault={vault} />
 

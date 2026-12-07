@@ -261,3 +261,19 @@ async fn authorize_matches_the_role_matrix_for_every_action() {
     }))
     .await;
 }
+
+/// #269: the settings that decide what connected AI apps may load from a space are an owner's.
+#[tokio::test]
+async fn managing_a_spaces_settings_is_an_owners_alone() {
+    common::sys(Box::pin(async {
+        use eunomia_backend::authz::{authorize, Action};
+        let w = world().await;
+        let v = w.vault().await;
+        for who in WHOS {
+            let got = authorize(&w.db, &w.user(who).id, Action::ManageSettings, &v).await;
+            assert_eq!(got.is_ok(), who == Owner, "{who:?}");
+        }
+        assert_eq!(Action::ManageSettings.scope(), eunomia_backend::scopes::VAULTS_ADMIN);
+    }))
+    .await;
+}

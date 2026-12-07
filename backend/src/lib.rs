@@ -44,6 +44,7 @@ pub mod replay;
 pub mod routers;
 pub mod scopes;
 pub mod secrets;
+pub mod skill_pages;
 pub mod sources;
 pub mod state;
 pub mod store;

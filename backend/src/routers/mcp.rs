@@ -60,7 +60,7 @@ uploaded CSV onto the ontology, run `ontology_automap`; once an owner approved a
 /// clients that read them, and Claude Code offers MCP prompts as slash commands.
 const SKILL_PROMPT: &str = "eunomia-memory";
 const SKILL_URI: &str = "eunomia://skill";
-const SKILL_DESCRIPTION: &str = concat!("The user's ", crate::product_name!(), " memory skill: when to recall and what to remember.");
+pub(super) const SKILL_DESCRIPTION: &str = concat!("The user's ", crate::product_name!(), " memory skill: when to recall and what to remember.");
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/mcp", post(handle).head(upload_preflight).get(method_not_allowed).delete(method_not_allowed))
@@ -390,7 +390,7 @@ async fn handle_message(state: &AppState, user: &User, message: &Value, pages: O
 }
 
 /// The user's memory skill (their own, or the built-in one). `None` if it could not be loaded.
-async fn user_skill(state: &AppState, user: &User) -> Option<String> {
+pub(super) async fn user_skill(state: &AppState, user: &User) -> Option<String> {
     let org = state.org(&user.org).await.ok()?;
     crate::routers::settings::memory_skill(&org.db, &user.id).await.ok()
 }

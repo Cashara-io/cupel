@@ -75,6 +75,37 @@ test.describe("Vault invitations", () => {
   });
 });
 
+test.describe("Skills for AI apps", () => {
+  test("an owner turns the skills switch on, and a member does not see it", async ({ browser }) => {
+    const owner = await newUser(browser, "skills-owner");
+    const member = await newUser(browser, "skills-member");
+    const vaultName = `Skills ${Date.now()}`;
+    await createVaultAndInvite(owner.page, vaultName, member.email);
+
+    const toggle = owner.page.getByRole("switch", { name: /Share skills with connected AI apps/ });
+    await expect(toggle).not.toBeChecked();
+    await expect(owner.page.getByText("Allows connected AI apps to load skills that this space's owners saved.")).toBeVisible();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    // it is saved on the space, not only on the page
+    await expect
+      .poll(async () => {
+        const res = await owner.page.request.get("/api/vaults");
+        return (await res.json()).results.find((v: { name: string }) => v.name === vaultName)?.skills_as_resources;
+      })
+      .toBe(true);
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+
+    await member.page.goto("/vaults");
+    await member.page.locator(".ledger", { hasText: vaultName }).getByRole("button", { name: "Join", exact: true }).click();
+    await member.page.getByRole("button", { name: new RegExp(`^${vaultName}`) }).click();
+    // the space has loaded for the member (its people are listed), and the owner's switch is not there
+    await expect(member.page.getByRole("list", { name: "People in this space" })).toBeVisible();
+    await expect(member.page.getByRole("switch", { name: /Share skills with connected AI apps/ })).toHaveCount(0);
+  });
+});
+
 test.describe("Ontology summary", () => {
   test("a space links to its dedicated twin area", async ({ browser }) => {
     const { page } = await newUser(browser, "kinds");

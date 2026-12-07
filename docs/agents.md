@@ -593,7 +593,8 @@ Besides tools, `/mcp` serves the memory as markdown resources, for clients that 
 An agent can save a skill it learned (the same shape as a `SKILL.md`: a name, a description of when to use
 it, and a Markdown body) and any agent can find it later:
 
-- `skill_save` takes `name` (lowercase letters, digits and hyphens, at most 64 characters), `description`
+- `skill_save` takes `name` (lowercase letters, digits and hyphens, at most 64 characters, not ending with a hyphen
+  and with no two hyphens in a row, as the [Agent Skills](https://agentskills.io/specification) rules say), `description`
   (at most 1024 characters) and `body` (Markdown, at most 64 KiB), and keeps it in your personal vault, or
   in `vault_id` (an id or a vault name). Saving the same name in the same vault replaces the skill. It
   needs write access to the vault. It embeds the name and description right away when an embedding
@@ -617,6 +618,26 @@ skills: they read as not found.
 These are different from the built-in [memory skill](#the-memory-skill), the one set of instructions that
 tells agents when to recall and what to remember. Agent skills are many, are written by agents, and live
 in a vault like any other memory.
+
+#### Skills as resources
+
+A space's owner can let connected AI apps load its skills as `skill://` resources (a client that attaches
+resources, or a Cupel mounted as files, then sees them). It is off for every space. An owner turns it on
+in the space's panel, in the browser: `POST /api/vaults/<id>/skills-as-resources` `{"on": true}` refuses
+every token, whatever its scopes, because what it guards against is an agent. `vault_get` and `vault_list`
+return `skills_as_resources`.
+
+- Only a skill an **owner of the space** saved is exposed. A skill any other member saved stays available
+  through `skill_get` and `skill_list` and is never listed or readable by `skill://` URI, so turning the
+  switch on does not let a member place instructions that other people's AI apps load by themselves.
+  Saving over a skill makes you its author, so a member who re-saves an owner's skill takes it out of
+  the listing.
+- `resources/list` offers your own memory skill as `skill://cupel/eunomia-memory/SKILL.md` right after
+  `eunomia://skill`, then, in each space that allows it, after that space's index and pages:
+  `skill://cupel/{vault_key}/{name}/SKILL.md`, by name. Skills do not count toward `pages=N`.
+- A read returns a frontmatter block with exactly two keys, `name` and `description` (each a JSON string),
+  then the body. A space with the switch off, a skill a member saved, a name that breaks the rules above
+  and a missing skill all answer with the same `-32002`.
 
 Known gap: `vault_clone` and `vault_merge` do not copy skills yet, and there is no page for them in the
 web app.

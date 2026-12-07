@@ -235,7 +235,16 @@ export type EntityGraph = { nodes: EntityGraphNode[]; edges: EntityGraphEdge[] }
 export type VaultRole = "owner" | "member";
 export type VaultKind = "personal" | "org";
 
-export type Vault = { is_default: boolean; id: string; name: string; kind: VaultKind; created_at: string | null; role: VaultRole };
+export type Vault = {
+  is_default: boolean;
+  id: string;
+  name: string;
+  kind: VaultKind;
+  created_at: string | null;
+  role: VaultRole;
+  /** Connected AI apps may load the skills this space's owners saved. */
+  skills_as_resources?: boolean;
+};
 export type VaultMember = { email: string; role: VaultRole };
 export type VaultInvitation = {
   vault_id: string;

@@ -46,10 +46,12 @@ pub enum Action {
     SetRole,
     /// Approve or reject the vault's ontology proposals (`ontology::decide_kind`).
     DecideOntology,
+    /// Change a space's settings that decide what connected AI apps may load from it (#269).
+    ManageSettings,
 }
 
 impl Action {
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action::ReadMemories,
         Action::WriteMemories,
         Action::ListMembers,
@@ -62,6 +64,7 @@ impl Action {
         Action::Leave,
         Action::SetRole,
         Action::DecideOntology,
+        Action::ManageSettings,
     ];
 
     /// The token scope this action needs.
@@ -77,7 +80,8 @@ impl Action {
             | Action::Merge
             | Action::Leave
             | Action::SetRole
-            | Action::DecideOntology => scopes::VAULTS_ADMIN,
+            | Action::DecideOntology
+            | Action::ManageSettings => scopes::VAULTS_ADMIN,
         }
     }
 }
@@ -92,7 +96,7 @@ pub fn permits(role: Role, action: Action) -> bool {
         | Action::Clone
         | Action::Merge
         | Action::Leave => true,
-        Action::ManageMembers | Action::Invite | Action::Rename | Action::Delete | Action::SetRole | Action::DecideOntology => role == Role::Owner,
+        Action::ManageMembers | Action::Invite | Action::Rename | Action::Delete | Action::SetRole | Action::DecideOntology | Action::ManageSettings => role == Role::Owner,
     }
 }
 
@@ -391,6 +395,7 @@ mod tests {
             (Leave, true, true),
             (SetRole, true, false),
             (DecideOntology, true, false),
+            (ManageSettings, true, false),
         ];
         assert_eq!(table.len(), Action::ALL.len(), "every action is in the table");
         for (action, owner, member) in table {
@@ -403,7 +408,7 @@ mod tests {
     fn action_scopes() {
         assert_eq!(Action::ReadMemories.scope(), scopes::MEMORY_READ);
         assert_eq!(Action::WriteMemories.scope(), scopes::MEMORY_WRITE);
-        for a in [Action::Invite, Action::Rename, Action::Delete, Action::Clone, Action::Merge, Action::ManageMembers, Action::SetRole] {
+        for a in [Action::Invite, Action::Rename, Action::Delete, Action::Clone, Action::Merge, Action::ManageMembers, Action::SetRole, Action::ManageSettings] {
             assert_eq!(a.scope(), scopes::VAULTS_ADMIN, "{a:?}");
         }
     }

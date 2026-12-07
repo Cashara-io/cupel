@@ -2,7 +2,9 @@
 //!
 //! `resources/list` is paginated by an opaque cursor, `resources/templates/list` names the page URI
 //! template and `resources/read` renders a page on every read (`entities::pages`). The `eunomia://skill`
-//! resource stays in `mcp.rs`; this module is handed its entry to put first.
+//! resource stays in `mcp.rs`; this module is handed its entry to put first. Skills as resources (#269,
+//! `skill_pages`) follow: the caller's memory skill after it, then, per space that allows it, the skills an
+//! owner of the space saved.
 //!
 //! Not-found, unreadable and wrong-space all return [`not_found`], one fixed body that does not echo the
 //! URI.
@@ -19,6 +21,7 @@ use crate::entities::service::{self as entities, ENTITY_TABLES};
 use crate::error::{AppError, ErrorCode};
 use crate::models_user::User;
 use crate::rid::RecordIdExt;
+use crate::skill_pages::{self, SkillRef};
 use crate::state::AppState;
 use crate::vaults::service as vaults;
 
@@ -76,7 +79,8 @@ struct Cursor {
     p: usize,
     /// The space's record id.
     v: String,
-    /// `start`: nothing of the space listed; `indexed`: its index is; `page`: pages up to `t`/`k`/`n`.
+    /// `start`: nothing of the space listed; `indexed`: its index is; `page`: pages up to `t`/`k`/`n`;
+    /// `skills`: its pages are done and its skills are listed up to the name `n`.
     s: String,
     #[serde(default)]
     t: usize,
@@ -96,13 +100,16 @@ struct Place {
     indexed: bool,
     after: Option<After>,
     listed: usize,
+    /// In the space's skills: the name listed last (`""`: none yet). `None` while its pages are listed.
+    skills: Option<String>,
 }
 
 fn encode_cursor(pages: Option<usize>, vault: &RecordId, place: &Place) -> String {
-    let (s, t, k, n) = match (&place.after, place.indexed) {
-        (Some(a), _) => ("page", a.t, a.k.clone(), a.n.clone()),
-        (None, true) => ("indexed", 0, String::new(), String::new()),
-        (None, false) => ("start", 0, String::new(), String::new()),
+    let (s, t, k, n) = match (&place.skills, &place.after, place.indexed) {
+        (Some(name), _, _) => ("skills", 0, String::new(), name.clone()),
+        (None, Some(a), _) => ("page", a.t, a.k.clone(), a.n.clone()),
+        (None, None, true) => ("indexed", 0, String::new(), String::new()),
+        (None, None, false) => ("start", 0, String::new(), String::new()),
     };
     let cursor = Cursor { p: pages.unwrap_or(0), v: vault.to_string(), s: s.into(), t, k, n, c: place.listed };
     let json = serde_json::to_vec(&cursor).unwrap_or_default();
@@ -116,7 +123,7 @@ fn decode_cursor(raw: &str) -> Option<Cursor> {
     let body = raw.strip_prefix(CURSOR_VERSION)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(body).ok()?;
     let cursor: Cursor = serde_json::from_slice(&bytes).ok()?;
-    let valid = matches!(cursor.s.as_str(), "start" | "indexed" | "page") && cursor.t < ENTITY_TABLES.len() && cursor.p <= MAX_PAGES;
+    let valid = matches!(cursor.s.as_str(), "start" | "indexed" | "page" | "skills") && cursor.t < ENTITY_TABLES.len() && cursor.p <= MAX_PAGES;
     valid.then_some(cursor)
 }
 
@@ -144,6 +151,26 @@ fn page_entry(vault: &RecordId, e: &CatalogueEntry) -> Option<Value> {
     }))
 }
 
+fn skill_entry(vault: &RecordId, e: &skill_pages::SkillEntry) -> Option<Value> {
+    Some(json!({
+        "uri": skill_pages::skill_uri(vault, &e.name)?,
+        "name": e.name,
+        "description": e.description,
+        "mimeType": MIME,
+    }))
+}
+
+/// The caller's memory skill as a `skill://` resource.
+fn memory_skill_entry() -> Value {
+    json!({
+        "uri": skill_pages::memory_uri(),
+        "name": skill_pages::MEMORY_SKILL_NAME,
+        "title": concat!(crate::product_name!(), " memory skill"),
+        "description": super::mcp::SKILL_DESCRIPTION,
+        "mimeType": MIME,
+    })
+}
+
 /// Every space the caller can read, by record id, with its name.
 async fn readable_spaces(db: &crate::pool::OrgDb, user: &User) -> Result<Vec<(RecordId, String)>, AppError> {
     let mut spaces: Vec<(String, RecordId, String)> = vaults::list_my_vaults(db, &user.id)
@@ -169,7 +196,8 @@ pub async fn list(state: &AppState, user: &User, id: Value, params: &Value, page
     };
     let mut out: Vec<Value> = Vec::new();
     if cursor.is_none() {
-        out.extend(skill);
+        // the memory skill again as a `skill://` resource: it goes with the first, whenever `eunomia://skill` does
+        out.extend(skill.map(|s| (s, memory_skill_entry())).into_iter().flat_map(|(a, b)| [a, b]));
     }
     // a credential without memory:read is offered nothing (and has no cursor to resume)
     if !crate::authz::current().is_some_and(|c| c.allows(crate::scopes::MEMORY_READ)) {
@@ -179,11 +207,12 @@ pub async fn list(state: &AppState, user: &User, id: Value, params: &Value, page
     let Ok(spaces) = readable_spaces(&org.db, user).await else { return internal(id) };
 
     let mut place = match &cursor {
-        None => Place { space: 0, indexed: false, after: None, listed: 0 },
+        None => Place { space: 0, indexed: false, after: None, listed: 0, skills: None },
         Some(c) => {
             let Some(space) = spaces.iter().position(|(v, _)| v.to_string() == c.v) else { return invalid_cursor(id) };
             let after = (c.s == "page").then(|| After { t: c.t, k: c.k.clone(), n: c.n.clone() });
-            Place { space, indexed: c.s != "start", after, listed: c.c }
+            let skills = (c.s == "skills").then(|| c.n.clone());
+            Place { space, indexed: c.s != "start", after, listed: c.c, skills }
         }
     };
 
@@ -203,8 +232,8 @@ pub async fn list(state: &AppState, user: &User, id: Value, params: &Value, page
             place.indexed = true;
             continue;
         }
-        match pages_per_space {
-            Some(n) if place.listed < n => {
+        match (&place.skills, pages_per_space) {
+            (None, Some(n)) if place.listed < n => {
                 let want = (n - place.listed).min(LIST_LIMIT - out.len());
                 let Ok(rows) = pages::catalogue_page(&org.db, vault, place.after.as_ref(), want).await else { return internal(id) };
                 let exhausted = rows.len() < want;
@@ -214,10 +243,22 @@ pub async fn list(state: &AppState, user: &User, id: Value, params: &Value, page
                 place.listed += rows.len();
                 out.extend(rows.iter().filter_map(|e| page_entry(vault, e)));
                 if exhausted {
+                    place.skills = Some(String::new());
+                }
+            }
+            (None, _) => place.skills = Some(String::new()),
+            (Some(after), _) => {
+                let want = LIST_LIMIT - out.len();
+                let Ok(rows) = skill_pages::exposed_page(&org.db, vault, after, want).await else { return internal(id) };
+                let exhausted = rows.len() < want;
+                if let Some(last) = rows.last() {
+                    place.skills = Some(last.name.clone());
+                }
+                out.extend(rows.iter().filter_map(|e| skill_entry(vault, e)));
+                if exhausted {
                     advance(&mut place);
                 }
             }
-            _ => advance(&mut place),
         }
     }
     let mut result = json!({ "resources": out });
@@ -228,7 +269,7 @@ pub async fn list(state: &AppState, user: &User, id: Value, params: &Value, page
 }
 
 fn advance(place: &mut Place) {
-    *place = Place { space: place.space + 1, indexed: false, after: None, listed: 0 };
+    *place = Place { space: place.space + 1, indexed: false, after: None, listed: 0, skills: None };
 }
 
 /// Whether anything is left to list from `place` on, settling it on the first thing that is (so the
@@ -239,10 +280,16 @@ async fn more_remains(db: &crate::pool::OrgDb, spaces: &[(RecordId, String)], pl
         if !place.indexed {
             return Ok(true);
         }
-        if let Some(n) = pages_per_space
-            && place.listed < n
-            && !pages::catalogue_page(db, vault, place.after.as_ref(), 1).await?.is_empty()
-        {
+        if place.skills.is_none() {
+            if let Some(n) = pages_per_space
+                && place.listed < n
+                && !pages::catalogue_page(db, vault, place.after.as_ref(), 1).await?.is_empty()
+            {
+                return Ok(true);
+            }
+            place.skills = Some(String::new());
+        }
+        if !skill_pages::exposed_page(db, vault, place.skills.as_deref().unwrap_or_default(), 1).await?.is_empty() {
             return Ok(true);
         }
         advance(place);
@@ -255,6 +302,9 @@ async fn more_remains(db: &crate::pool::OrgDb, spaces: &[(RecordId, String)], pl
 
 /// `resources/read` for a `cupel://` URI. The caller has checked the credential carries `memory:read`.
 pub async fn read(state: &AppState, user: &User, id: Value, uri: &str) -> Value {
+    if uri.starts_with(skill_pages::URI_PREFIX) {
+        return read_skill(state, user, id, uri).await;
+    }
     let Some(target) = pages::parse_resource_uri(uri) else { return not_found(id) };
     let Ok(org) = state.org(&user.org).await else { return internal(id) };
     let db = &org.db;
@@ -285,6 +335,34 @@ pub async fn read(state: &AppState, user: &User, id: Value, uri: &str) -> Value 
     super::mcp::result_response(id, json!({ "contents": [{ "uri": uri, "mimeType": MIME, "text": text }] }))
 }
 
+/// `resources/read` for a `skill://cupel/` URI: the caller's memory skill, or a skill an owner of a readable
+/// space saved while that space allows it. Anything else (the setting is off, a member saved it, the name is
+/// invalid, no such skill, an unreadable space) is the one [`not_found`].
+async fn read_skill(state: &AppState, user: &User, id: Value, uri: &str) -> Value {
+    let Some(target) = skill_pages::parse_skill_uri(uri) else { return not_found(id) };
+    let text = match target {
+        SkillRef::Memory => {
+            let Some(skill) = super::mcp::user_skill(state, user).await else { return internal(id) };
+            skill_pages::render_skill_md(skill_pages::MEMORY_SKILL_NAME, super::mcp::SKILL_DESCRIPTION, crate::docs::skill_body(&skill))
+        }
+        SkillRef::Saved { vault, name } => {
+            let Ok(org) = state.org(&user.org).await else { return internal(id) };
+            match crate::authz::authorize(&org.db, &user.id, Action::ReadMemories, &vault).await {
+                Ok(_) => {}
+                Err(e) if matches!(e.code, ErrorCode::VaultForbidden | ErrorCode::AuthScope | ErrorCode::VaultNotFound) => return not_found(id),
+                Err(_) => return internal(id),
+            }
+            match skill_pages::exposed_skill(&org.db, &vault, &name).await {
+                Ok(Some(skill)) => skill_pages::render_skill_md(&skill.name, &skill.description, &skill.body),
+                Ok(None) => return not_found(id),
+                Err(e) if e.status.is_client_error() => return not_found(id),
+                Err(_) => return internal(id),
+            }
+        }
+    };
+    super::mcp::result_response(id, json!({ "contents": [{ "uri": uri, "mimeType": MIME, "text": text }] }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,7 +383,7 @@ mod tests {
     #[test]
     fn cursors_round_trip_and_refuse_tampering() {
         let vault = RecordId::from_table_key("vault", "v1");
-        let place = Place { space: 0, indexed: true, after: Some(After { t: 6, k: "db".into(), n: "Orders".into() }), listed: 7 };
+        let place = Place { space: 0, indexed: true, after: Some(After { t: 6, k: "db".into(), n: "Orders".into() }), listed: 7, skills: None };
         let raw = encode_cursor(Some(9), &vault, &place);
         let c = decode_cursor(&raw).unwrap();
         assert_eq!((c.p, c.v.as_str(), c.s.as_str(), c.t, c.k.as_str(), c.n.as_str(), c.c), (9, "vault:v1", "page", 6, "db", "Orders", 7));

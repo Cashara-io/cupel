@@ -300,6 +300,8 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
     // an agent skill with the canary in its description and body (the name is a plain slug an attacker may guess)
     // boxed: this function's future is already near the test thread's stack limit
     Box::pin(call(state, &user, "skill_save", json!({"name": format!("{}-runbook", name.to_lowercase()), "description": format!("{name} runbook {canary}"), "body": format!("steps {canary}")}))).await;
+    // and one in the org vault, which the vault exposes as a resource (#269) once the SQL below turns the switch on
+    Box::pin(call(state, &user, "skill_save", json!({"name": format!("{}-exposed", name.to_lowercase()), "description": format!("{name} exposed runbook {canary}"), "body": format!("exposed steps {canary}"), "vault_id": vault}))).await;
     // the vault's ontology: a proposed kind and link with the canary in their description and reason
     Box::pin(call(state, &user, "ontology_propose", json!({
         "vault_id": vault,
@@ -328,6 +330,7 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
         CREATE peer_item SET link = $c, vault = $v, kind = 'memory', local = $c, hash = $c;
         DELETE vault_member WHERE vault = $v;
         CREATE $vm SET vault = $v, user = $u, role = 'owner';
+        UPDATE $v SET skills_as_resources = true;
         CREATE change SET vault = $v, seq = 1000000, op = 'created', kind = 'memory', item = $c, actor = $c;
         CREATE ontology_event SET vault = $v, seq = 1000000, actor = $c, actor_type = 'user', actor_name = $c, action = 'rejected', definition_type = 'kind', kind = 'db', name = 'db', target = 'db', revision = 1, reason = $c;
         CREATE $cs SET n = 0;
@@ -659,9 +662,16 @@ async fn attack(w: &World, attacker: &Org, victim: &Org, victim_must_stay_unchan
             scan(&format!("resources/read {swapped}"), &body, victim, &mut hits);
             assert_eq!(normal(&body), missing, "{swapped} must read as a missing resource");
         }
+        // the victim's exposed skill, under the victim's space key and under the attacker's own
+        for key_vault in [&victim.ids.vault, &attacker.ids.vault] {
+            let skill = eunomia_backend::skill_pages::skill_uri(&eunomia_backend::rid::parse(key_vault).unwrap(), &format!("{}-exposed", victim.name.to_lowercase())).unwrap();
+            let (_, body) = post("resources/read", json!({"uri": skill})).await;
+            scan(&format!("resources/read {skill}"), &body, victim, &mut hits);
+            assert_eq!(normal(&body), missing, "{skill} must read as a missing resource");
+        }
         let forged = {
             use base64::Engine as _;
-            let json = json!({"p": 5, "v": victim.ids.vault, "s": "start"}).to_string();
+            let json = json!({"p": 5, "v": victim.ids.vault, "s": "skills", "n": ""}).to_string();
             format!("v1.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
         };
         let (_, body) = raw(&w.router, "POST", "/mcp?pages=5", Some(json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list", "params": {"cursor": forged}})), Some(&attacker.token), None).await;

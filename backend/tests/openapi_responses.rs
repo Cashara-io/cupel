@@ -34,6 +34,15 @@ impl Checker {
 
     /// Call `op` at the concrete `path` and validate the 200 body. Returns the body.
     async fn call(&mut self, op: &str, path: &str, body: Option<Value>) -> Value {
+        self.call_as(op, path, body, false).await
+    }
+
+    /// [`Self::call`] in the browser (a session cookie), for a route that refuses tokens.
+    async fn call_session(&mut self, op: &str, path: &str, body: Option<Value>) -> Value {
+        self.call_as(op, path, body, true).await
+    }
+
+    async fn call_as(&mut self, op: &str, path: &str, body: Option<Value>, session: bool) -> Value {
         let (template, method) = self.locate(op);
         let want: Vec<&str> = template.split('/').collect();
         let path_only = path.split('?').next().unwrap();
@@ -43,7 +52,7 @@ impl Checker {
             assert!(w.starts_with('{') || w == g, "{op}: {path} does not match {template}");
         }
 
-        let (status, json) = self.app.http(&method.to_uppercase(), path, body, true).await;
+        let (status, json) = if session { self.app.http_session(&method.to_uppercase(), path, body).await } else { self.app.http(&method.to_uppercase(), path, body, true).await };
         assert_eq!(status, StatusCode::OK, "{op}: {json}");
 
         let schema = &self.spec["paths"][&template][&method]["responses"]["200"]["content"]["application/json"]["schema"];
@@ -66,6 +75,7 @@ async fn vault_responses_match_their_schemas() {
     let created = c.call("createVault", "/api/vaults", Some(json!({"name": "Team"}))).await;
     let id = created["id"].as_str().unwrap().to_string();
     c.call("renameVault", &format!("/api/vaults/{id}"), Some(json!({"name": "Crew"}))).await;
+    c.call_session("setVaultSkillsAsResources", &format!("/api/vaults/{id}/skills-as-resources"), Some(json!({"on": true}))).await;
     c.call("listMembers", &format!("/api/vaults/{id}/members"), None).await;
     c.call("listInvitations", "/api/vaults/invitations", None).await;
     c.call("cloneVault", &format!("/api/vaults/{id}/clone"), Some(json!({"name": "Copy", "kind": "org"}))).await;

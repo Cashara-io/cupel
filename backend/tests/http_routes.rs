@@ -55,6 +55,27 @@ async fn a_second_user_can_sign_up_on_a_default_install() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// #269: the skills-as-resources switch is an owner's, in the browser; a token is refused, a bad id or body
+/// is a client error, and the setting reads back on the vault.
+#[tokio::test]
+async fn the_skills_as_resources_switch_is_a_browser_owners() {
+    let app = TestApp::new().await;
+    let team = app.tool("vault_create", json!({"name": "Team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    let path = format!("/api/vaults/{team}/skills-as-resources");
+    let (status, _) = app.http("POST", &path, Some(json!({"on": true})), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a token is refused");
+    let (status, _) = app.http("POST", &path, Some(json!({"on": true})), false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = app.http_session("POST", &path, Some(json!({"on": "yes"}))).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let (status, _) = app.http_session("POST", "/api/vaults/not-a-vault/skills-as-resources", Some(json!({"on": true}))).await;
+    assert!(status.is_client_error(), "{status}");
+    let (status, body) = app.http_session("POST", &path, Some(json!({"on": true}))).await;
+    assert_eq!((status, body["on"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+    let (_, vaults) = app.http("GET", "/api/vaults", None, true).await;
+    assert!(vaults["results"].as_array().unwrap().iter().any(|v| v["id"] == team.as_str() && v["skills_as_resources"] == true), "{vaults}");
+}
+
 #[tokio::test]
 async fn protected_routes_return_401_without_auth() {
     let app = TestApp::new().await;

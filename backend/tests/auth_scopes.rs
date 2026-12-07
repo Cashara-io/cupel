@@ -1176,15 +1176,17 @@ async fn resources_list_has_an_index_per_space_and_pages_only_on_request() {
     let t = token(&app, scopes::ALL, None).await;
     let spaces = app.tool("vault_list", json!({})).await["results"].as_array().unwrap().len();
 
-    // without pages=N: the skill, then one index per readable space, and no page
+    // without pages=N: the skill (as `eunomia://skill`, then as a `skill://` resource), then one index per
+    // readable space, and no page
     let plain = mcp_rpc(&app, &t, "", "resources/list", json!({})).await;
     let listed = uris(&plain);
     assert_eq!(listed[0], "eunomia://skill");
-    assert_eq!(listed.len(), 1 + spaces, "{listed:?}");
-    assert!(listed[1..].iter().all(|u| u.ends_with("/index.md")), "{listed:?}");
+    assert_eq!(listed[1], "skill://cupel/eunomia-memory/SKILL.md");
+    assert_eq!(listed.len(), 2 + spaces, "{listed:?}");
+    assert!(listed[2..].iter().all(|u| u.ends_with("/index.md")), "{listed:?}");
     assert!(plain["result"].get("nextCursor").is_none());
-    assert_eq!(plain["result"]["resources"][1]["mimeType"], "text/markdown");
-    assert_eq!(plain["result"]["resources"][1]["name"], "index");
+    assert_eq!(plain["result"]["resources"][2]["mimeType"], "text/markdown");
+    assert_eq!(plain["result"]["resources"][2]["name"], "index");
 
     // pages=3: each space's index is followed by its first three pages, in catalogue (name) order
     let some = mcp_rpc(&app, &t, "?pages=3", "resources/list", json!({})).await;
@@ -1268,7 +1270,10 @@ async fn a_token_bound_to_one_space_lists_and_reads_only_that_space() {
     let team_uri = |id: &str| eunomia_backend::entities::pages::page_uri(&team, &rid::parse(id).unwrap()).unwrap();
 
     let listed = uris(&mcp_rpc(&app, &t, "?pages=100", "resources/list", json!({})).await);
-    assert_eq!(listed, ["eunomia://skill".to_string(), eunomia_backend::entities::pages::index_uri(&team), team_uri(&in_team)]);
+    assert_eq!(
+        listed,
+        ["eunomia://skill".to_string(), "skill://cupel/eunomia-memory/SKILL.md".to_string(), eunomia_backend::entities::pages::index_uri(&team), team_uri(&in_team)]
+    );
 
     let read = |uri: String| {
         let (app, t) = (&app, &t);
