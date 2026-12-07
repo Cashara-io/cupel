@@ -138,6 +138,30 @@ pub fn is_read_only(name: &str) -> bool {
     READ_ONLY_TOOLS.contains(&name)
 }
 
+/// Tools that can run for longer than a client with a short deadline waits. A request whose
+/// `deadline_ms` ([`crate::deadline`]) is under [`SLOW_TOOL_MIN_MS`] is refused before one starts, so
+/// nothing is left half-done.
+pub const SLOW_TOOLS: &[&str] = &[
+    "scenario_run",
+    "ontology_suggest",
+    "ontology_automap",
+    "consolidate_observations",
+    "vault_merge",
+    "vault_clone",
+    "document_upload",
+    "document_import_rows",
+];
+pub const SLOW_TOOL_MIN_MS: u64 = 60_000;
+
+/// The refusal for a slow tool under a short deadline.
+fn too_slow_for_deadline(name: &str) -> Option<AppError> {
+    let ms = crate::deadline::requested_ms().filter(|ms| *ms < SLOW_TOOL_MIN_MS && SLOW_TOOLS.contains(&name))?;
+    Some(AppError::bad_request(format!(
+        "{name} can take longer than this connection's deadline of {ms} ms, so it was not run. Call it on a \
+connection without deadline_ms, or with one of at least {SLOW_TOOL_MIN_MS}."
+    )))
+}
+
 /// Tools that irreversibly remove data or access -- flagged to MCP clients
 /// (`destructiveHint`) so they can ask before running them.
 pub fn is_destructive(name: &str) -> bool {
@@ -440,6 +464,11 @@ async fn call_inner(app: &AppState, user: &User, name: &str, mut args: Value) ->
         count_call(app, user, name, true, 0);
         return Err(e);
     }
+    if let Some(refused) = too_slow_for_deadline(name) {
+        count_call(app, user, name, true, 0);
+        tracing::info!(tool = name, "tool call refused: too slow for the connection's deadline");
+        return Ok(refused.to_tool_value());
+    }
     // A bound credential already identifies the only vault a required vault argument can name.
     // Optional scopes are resolved by the services; explicit input is never replaced.
     if spec.schema["required"].as_array().is_some_and(|fields| fields.iter().any(|f| f == "vault_id"))
@@ -641,6 +670,13 @@ mod tests {
 
     fn vault(id: &str, name: &str, kind: &str) -> VaultWithRole {
         VaultWithRole { is_default: false, id: id.into(), name: name.into(), kind: kind.into(), created_at: None, role: "owner".into(), skills_as_resources: false }
+    }
+
+    #[test]
+    fn every_slow_tool_is_a_registered_tool() {
+        for name in SLOW_TOOLS {
+            assert!(find(name).is_some(), "{name}");
+        }
     }
 
     #[test]

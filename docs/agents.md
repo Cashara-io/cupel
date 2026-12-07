@@ -145,6 +145,64 @@ with read-only tools, which can `recall` but not save. Sources:
 [OpenAI: connect ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt),
 [developer mode and MCP apps](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt).
 
+## Mount Cupel as files (mcpfs)
+
+[mcpfs](https://github.com/openai/mcpfs) mounts an MCP server as a folder: Cupel's tools become commands and its pages become files. It calls itself a developer demo, and it runs on Linux only. These steps were tried with commit `48b359f59f`. The same steps, with your server's address filled in, are under **Connect your AI app**, mcpfs.
+
+1. Under **Settings, API tokens**, create a token named `mcpfs` that has **Read memories** only (`memory:read`), is bound to one memory space and has an expiry.
+2. Build it (it needs Rust, a C compiler, `pkg-config`, the OpenSSL development headers and FUSE 3):
+
+   ```bash
+   git clone https://github.com/openai/mcpfs
+   cd mcpfs
+   git checkout 48b359f59f
+   cargo build --locked --release -p mcpfs-fusefs
+   ```
+
+3. Mount it. The token is read with a silent prompt, so it is neither shown nor kept in your shell history. Use an `https://` address: mcpfs sends the token as it is, so over plain `http://` anyone on the way can read it. The mount runs in the foreground.
+
+   ```bash
+   sudo install -d -o "$USER" /mnt/cupel
+   read -rsp 'Token: ' MCPFS_BEARER_TOKEN; echo; export MCPFS_BEARER_TOKEN
+   target/release/mcpfs-fusefs mount 'https://host/mcp?deadline_ms=4500&pages=2000' /mnt/cupel
+   ```
+
+4. From a second terminal:
+
+   ```bash
+   /mnt/cupel/tools/recall --query 'What did we decide about pricing?' | jq
+   ls /mnt/cupel/resources/cupel/vaults
+   cat /mnt/cupel/resources/cupel/vaults/*/index.md
+   grep -ri 'pricing' /mnt/cupel/resources
+   ```
+
+5. Unmount when you finish, and forget the token:
+
+   ```bash
+   fusermount3 -u -- /mnt/cupel
+   unset MCPFS_BEARER_TOKEN
+   ```
+
+If `cat` prints nothing for a page, your `cat` reads it by the size mcpfs reports before the first read, which is 0 (the `cat` in newer Ubuntu releases does this; GNU `cat` does not). `dd if=<page> status=none` reads it.
+
+Limits:
+
+- The names of the files are fixed at mount time; mount again to see new pages.
+- What a file says can be up to 30 seconds old.
+- Anyone who can run the mounted tools acts with the token.
+- After upgrading Cupel, unmount and mount again. Until then every command fails.
+- A large `grep -r` can reach the per-token rate limit (`RATE_LIMIT_TOKEN_PER_MIN`, 600 by default).
+- `pages=N` lists the first N pages of each space. `--resource URI` on the mount command adds a page beyond that.
+
+### A connection that says how long it waits (`deadline_ms`)
+
+mcpfs gives up on a request after 5 seconds. `deadline_ms` on the `/mcp` URL (1,000 to 120,000, anything else is refused with HTTP 400) tells Cupel to answer sooner. It applies to the one request that carries it.
+
+- `recall` stops each part of its search in time to answer, and names what did not finish in `incomplete`.
+- `reflect` does the same, then asks the model only if there is time. Without it, the reply is the recalled memories (`mode: "recall_only"`) with the note "No time left to write an answer within this connection's deadline."
+- Below 60,000, the tools that can run long are refused before they start: `scenario_run`, `ontology_suggest`, `ontology_automap`, `consolidate_observations`, `vault_merge`, `vault_clone`, `document_upload` and `document_import_rows`.
+- Every other tool works as it does without it.
+
 ## The memory skill
 
 Admins can add **AI instructions** (a page under Advanced in the sidebar, shown to admins only):

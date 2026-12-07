@@ -1,9 +1,9 @@
-import { SquaresFourIcon } from "@phosphor-icons/react/ssr";
+import { FolderOpenIcon, SquaresFourIcon } from "@phosphor-icons/react/ssr";
 import { ChatGptMark, ClaudeMark, CodexMark } from "@/components/marks/AssistantMarks";
 import Duo from "@/components/ui/Duo";
 import type { ApiToken, OAuthGrant } from "@/lib/types";
 
-export type AppId = "chatgpt" | "claude-code" | "codex" | "other";
+export type AppId = "chatgpt" | "claude-code" | "codex" | "mcpfs" | "other";
 
 export type AiApp = {
   id: AppId;
@@ -20,6 +20,7 @@ export const AI_APPS: AiApp[] = [
   { id: "chatgpt", name: "ChatGPT", hint: "Web or desktop app", match: /chatgpt|openai/i, openUrl: "https://chatgpt.com" },
   { id: "claude-code", name: "Claude Code", hint: "Coding terminal", match: /claude/i },
   { id: "codex", name: "Codex", hint: "Coding app or terminal", match: /codex/i },
+  { id: "mcpfs", name: "mcpfs", hint: "Memory as files (Linux)", match: /mcpfs/i },
   { id: "other", name: "Other apps", hint: "Claude chat, Cursor, more", match: /./ },
 ];
 
@@ -27,7 +28,7 @@ export const appById = (id: string): AiApp | undefined => AI_APPS.find((a) => a.
 
 /** Each app's own mark (components/marks/AssistantMarks.tsx: Simple Icons,
  * CC0, and LobeHub, MIT). A factual "connects to" reference, never an
- * endorsement; the visible name always sits beside it. "Other apps" gets a
+ * endorsement; the visible name always sits beside it. mcpfs and "Other apps" get a
  * Phosphor symbol. */
 export function AppMark({ id, size = 24 }: { id: AppId; size?: number }) {
   const box = { width: size, height: size };
@@ -52,7 +53,7 @@ export function AppMark({ id, size = 24 }: { id: AppId; size?: number }) {
     );
   return (
     <span className="inline-flex shrink-0" style={box} aria-hidden>
-      <Duo icon={SquaresFourIcon} size={size} tone="company" />
+      <Duo icon={id === "mcpfs" ? FolderOpenIcon : SquaresFourIcon} size={size} tone="company" />
     </span>
   );
 }
@@ -71,7 +72,7 @@ export function confirmedConnections(grants: OAuthGrant[] | undefined, tokens: A
 }
 
 /** The confirmed connection for one app, if any. "Other apps" counts anything
- * that is not ChatGPT, Claude Code or Codex. */
+ * that is not one of the apps named above it. */
 export function connectionFor(app: AiApp, all: Connection[]): Connection | undefined {
   if (app.id !== "other") return all.find((c) => app.match.test(c.name));
   const named = AI_APPS.filter((a) => a.id !== "other");
@@ -80,5 +81,5 @@ export function connectionFor(app: AiApp, all: Connection[]): Connection | undef
 
 /** Which picker entry a connection belongs to. */
 export function appForConnection(c: Connection): AiApp {
-  return AI_APPS.find((a) => a.id !== "other" && a.match.test(c.name)) ?? AI_APPS[3];
+  return AI_APPS.find((a) => a.id !== "other" && a.match.test(c.name)) ?? appById("other")!;
 }

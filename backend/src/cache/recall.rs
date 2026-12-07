@@ -79,9 +79,18 @@ const MAX_QUERY_CHARS: usize = 2_000;
 /// Each arm's deadline: past it the arm contributes nothing and the others'
 /// results are returned (see `arm`).
 const ARM_DEADLINE: Duration = Duration::from_secs(4);
+/// Kept back from a request's own deadline ([`crate::deadline`]) to rank and send what was found.
+const REPLY_RESERVE: Duration = Duration::from_millis(500);
+
+/// How long a step starting now may take: [`ARM_DEADLINE`], or what is left of the request's own
+/// deadline less [`REPLY_RESERVE`] when that is shorter.
+fn deadline() -> Duration {
+    let own = arm_deadline();
+    crate::deadline::left(REPLY_RESERVE).map_or(own, |left| own.min(left))
+}
 
 /// [`ARM_DEADLINE`], unless a test shortened it ([`test_hooks`]).
-fn deadline() -> Duration {
+fn arm_deadline() -> Duration {
     #[cfg(feature = "test-support")]
     if let Some(d) = test_hooks::deadline() {
         return d;
@@ -626,7 +635,8 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
         let vector = embeddings::embed(db, settings, &[query.to_string()], owner).await?.into_iter().next().unwrap_or_default();
         Ok((vector.len() == embeddings::dim()).then_some(QueryVector { vector, spec }))
     };
-    match tokio::time::timeout(deadline(), fut).await {
+    let allowed = deadline();
+    match tokio::time::timeout(allowed, fut).await {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             tracing::warn!("recall: semantic arms skipped: {}", e.message);
@@ -634,7 +644,7 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
             None
         }
         Err(_) => {
-            tracing::warn!("recall: query embedding timed out after {:?}", deadline());
+            tracing::warn!("recall: query embedding timed out after {allowed:?}");
             notes.add("semantic search skipped: embedding the query timed out".into());
             None
         }
@@ -1081,7 +1091,8 @@ async fn arm<T: Default>(name: &str, optional: bool, notes: &Notes, fut: impl st
         }
         fut.await
     };
-    match tokio::time::timeout(deadline(), fut).await {
+    let allowed = deadline();
+    match tokio::time::timeout(allowed, fut).await {
         Ok(Ok(keys)) => {
             tracing::debug!(arm = name, elapsed_ms = started.elapsed().as_millis() as u64, "recall: arm done");
             Ok(keys)
@@ -1093,7 +1104,7 @@ async fn arm<T: Default>(name: &str, optional: bool, notes: &Notes, fut: impl st
         }
         Ok(Err(e)) => Err(e),
         Err(_) => {
-            tracing::warn!("recall: {name} arm timed out after {:?}", deadline());
+            tracing::warn!("recall: {name} arm timed out after {allowed:?}");
             notes.add(format!("{} timed out", arm_label(name)));
             Ok(T::default())
         }

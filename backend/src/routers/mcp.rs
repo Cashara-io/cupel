@@ -99,11 +99,13 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
         return ([(header::WWW_AUTHENTICATE, crate::oauth::www_authenticate(&state.settings, presented))], err).into_response();
     };
 
-    // `pages=N` on the URL: how many entity pages `resources/list` lists per space
+    // on the URL: `pages=N`, how many entity pages `resources/list` lists per space, and
+    // `deadline_ms=N`, how long this client waits for an answer
     let uri = request.uri().to_string();
-    let pages = match super::mcp_resources::parse_pages(uri.split_once('?').map(|(_, query)| query)) {
-        Ok(pages) => pages,
-        Err(error) => return error.into_response(),
+    let query = uri.split_once('?').map(|(_, query)| query);
+    let (pages, deadline_ms) = match (super::mcp_resources::parse_pages(query), parse_deadline(query)) {
+        (Ok(pages), Ok(deadline_ms)) => (pages, deadline_ms),
+        (Err(error), _) | (_, Err(error)) => return error.into_response(),
     };
 
     let can_upload = super::upload_body::allowed();
@@ -121,6 +123,8 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(error_response(Value::Null, -32700, ErrorCode::ValidationInvalid, "Parse error"))).into_response();
     };
+    // the clock starts here: a slow upload of the request is not the server's time
+    let deadline = deadline_ms.map(crate::deadline::Deadline::starting_now);
 
     let upload = |m: &Value| m["method"] == "tools/call" && m["params"]["name"] == "document_upload";
     let upload_only = match &message {
@@ -183,7 +187,22 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
     // tool calls in this request are counted under the client's MCP session, when it sent one
     let session = crate::usage::session_from_header(headers.get("mcp-session-id").and_then(|v| v.to_str().ok()));
     let meter = meter.map(|Extension(m)| m);
-    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond(&state, &user, &message, initializing, pages))).await
+    let respond = crate::deadline::within(deadline, respond(&state, &user, &message, initializing, pages));
+    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond)).await
+}
+
+/// The bounds of `deadline_ms`.
+const DEADLINE_MS: std::ops::RangeInclusive<u64> = 1_000..=120_000;
+
+/// The `deadline_ms=N` parameter of the `/mcp` URL ([`crate::deadline`]). `None` without it; an error
+/// (HTTP 400) for anything but a whole number in [`DEADLINE_MS`].
+fn parse_deadline(query: Option<&str>) -> Result<Option<u64>, AppError> {
+    let mut pairs = query.into_iter().flat_map(|q| q.split('&')).map(|kv| kv.split_once('=').unwrap_or((kv, "")));
+    let Some((_, value)) = pairs.find(|(key, _)| *key == "deadline_ms") else { return Ok(None) };
+    match value.parse::<u64>() {
+        Ok(ms) if DEADLINE_MS.contains(&ms) => Ok(Some(ms)),
+        _ => Err(AppError::bad_request(format!("deadline_ms must be a whole number from {} to {}", DEADLINE_MS.start(), DEADLINE_MS.end()))),
+    }
 }
 
 /// Handles the (already validated) message or batch and builds the HTTP reply; a successful
@@ -409,9 +428,10 @@ fn resource_result(body: &str) -> Value {
 }
 
 fn negotiate_version(requested: Option<&str>) -> &'static str {
-    requested
-        .and_then(|r| SUPPORTED_VERSIONS.iter().find(|v| **v == r).copied())
-        .unwrap_or(DEFAULT_VERSION)
+    match requested {
+        None => DEFAULT_VERSION,
+        Some(asked) => SUPPORTED_VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED_VERSIONS[0]),
+    }
 }
 
 fn initialize_result(params: &Value, skill: &str) -> Value {
@@ -561,8 +581,22 @@ mod tests {
     fn negotiates_supported_versions_and_falls_back() {
         assert_eq!(negotiate_version(Some("2025-03-26")), "2025-03-26");
         assert_eq!(negotiate_version(Some("2025-11-25")), "2025-11-25");
-        assert_eq!(negotiate_version(Some("1999-01-01")), DEFAULT_VERSION);
+        // a version we do not speak, older or newer, is answered with the newest we do
+        assert_eq!(negotiate_version(Some("1999-01-01")), "2025-11-25");
+        assert_eq!(negotiate_version(Some("2026-07-28")), "2025-11-25");
         assert_eq!(negotiate_version(None), DEFAULT_VERSION);
+    }
+
+    #[test]
+    fn reads_the_deadline_from_the_url_within_its_bounds() {
+        assert_eq!(parse_deadline(None).unwrap(), None);
+        assert_eq!(parse_deadline(Some("pages=10&other_deadline_ms=1")).unwrap(), None);
+        for (query, ms) in [("deadline_ms=1000", 1_000), ("pages=2000&deadline_ms=4500", 4_500), ("deadline_ms=120000", 120_000)] {
+            assert_eq!(parse_deadline(Some(query)).unwrap(), Some(ms), "{query}");
+        }
+        for query in ["deadline_ms=999", "deadline_ms=120001", "deadline_ms=10", "deadline_ms=abc", "deadline_ms=", "deadline_ms", "deadline_ms=-1", "deadline_ms=4500ms"] {
+            assert_eq!(parse_deadline(Some(query)).unwrap_err().status, StatusCode::BAD_REQUEST, "{query}");
+        }
     }
 
     #[tokio::test]

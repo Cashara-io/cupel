@@ -17,6 +17,7 @@ test("every page and tab renders cleanly", async ({ page }) => {
   const pages: [string, RegExp | string][] = [
     ["/", "Which AI app do you use?"],
     ["/connect/claude-code", "Copy and run this command"],
+    ["/connect/mcpfs", "Create a token that can only read"],
     ["/connect/help", "Connection help"],
     ["/chat", "Chat"],
     ["/entities", "People & topics"],

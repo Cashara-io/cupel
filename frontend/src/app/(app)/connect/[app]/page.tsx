@@ -5,6 +5,7 @@ import Link from "next/link";
 import CopyButton from "@/components/bits/CopyButton";
 import { useMe } from "@/lib/queries/auth";
 import ConnectAgents from "@/components/ConnectAgents";
+import McpfsGuide from "@/components/connect/McpfsGuide";
 import { appById, connectionFor, type AiApp, type Connection } from "@/components/connect/apps";
 import { useConnections } from "@/components/connect/useConnections";
 import {
@@ -278,6 +279,7 @@ export default function ConnectAppPage({ params }: { params: Promise<{ app: stri
         }} />;
 
   if (app.id === "chatgpt") return <ChatGptGuide app={app} url={url} onConfirmed={setConfirmed} />;
+  if (app.id === "mcpfs") return <McpfsGuide url={url} />;
   if (app.id === "other") return <OtherGuide app={app} url={url} onConfirmed={setConfirmed} />;
   return <TerminalGuide app={app} url={url} onConfirmed={setConfirmed} />;
 }
