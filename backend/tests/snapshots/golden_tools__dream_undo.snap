@@ -1,0 +1,9 @@
+---
+source: tests/golden_tools.rs
+expression: stable
+---
+{
+  "run_id": "dream_run:<id37>",
+  "undone": 1,
+  "skipped": []
+}

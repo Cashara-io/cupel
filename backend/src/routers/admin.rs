@@ -29,6 +29,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/people/{user_id}/tokens", get(get_person_tokens))
         .route("/admin/people/{user_id}/tokens/{token_id}", delete(revoke_person_token))
         .route("/admin/security", get(get_security).put(put_security))
+        .route("/admin/signup", get(get_signup).put(put_signup))
 }
 
 pub(crate) async fn require_admin(state: &AppState, user: &User) -> AppResult<()> {
@@ -274,6 +275,15 @@ fn describe(action: &str, target: &str, detail: &str, ok: bool, names: &HashMap<
             Some("owner") => format!("Invited {email} to {space} as an owner"),
             _ => format!("Invited {email} to {space}"),
         },
+        "vault.add_member" => match kv(detail, "role") {
+            Some("owner") => format!("Added {email} to {space} as an owner"),
+            _ => format!("Added {email} to {space}"),
+        },
+        "vault.group_add" => match rest_of(detail, "group") {
+            Some(g) => format!("Added {email} to {space} because they are in the sign-in provider group {g}"),
+            None => format!("Added {email} to {space} because of their sign-in provider group"),
+        },
+        "vault.group_remove" => format!("Removed {email} from {space} because they are no longer in the sign-in provider group that added them"),
         "vault.revoke" => format!("Withdrew the invitation for {email} to {space}"),
         "vault.member_remove" => format!("Removed {email} from {space}"),
         "vault.role" => match kv(detail, "role") {
@@ -309,6 +319,24 @@ fn describe(action: &str, target: &str, detail: &str, ok: bool, names: &HashMap<
             Some(d) => format!("Turned on HTTPS for {d}"),
             None => "Turned off HTTPS".into(),
         },
+        "server.signup" => {
+            let mut parts: Vec<String> = Vec::new();
+            match kv(detail, "mode") {
+                Some("open") => parts.push("Opened sign-up so anyone can create an account".into()),
+                Some("invite") => parts.push("Set sign-up to invite only".into()),
+                Some("closed") => parts.push("Closed sign-up to everyone without an invitation link".into()),
+                _ => {}
+            }
+            if let Some(n) = kv(detail, "allowlist") {
+                parts.push(format!("Changed the sign-up allowlist ({n} email{})", if n == "1" { "" } else { "s" }));
+            }
+            match kv(detail, "password_form") {
+                Some("hidden") => parts.push("Hid the email and password form on the sign-in page".into()),
+                Some("shown") => parts.push("Showed the email and password form on the sign-in page again".into()),
+                _ => {}
+            }
+            if parts.is_empty() { "Changed the sign-up settings".into() } else { parts.join("; ") }
+        }
         "server.diagnostics" => "Downloaded support diagnostics".into(),
         "server.update" => "Started a server update".into(),
         "server.ai_provider" => match (kv(detail, "host"), detail.split_whitespace().any(|p| p == "key")) {
@@ -329,7 +357,11 @@ fn describe(action: &str, target: &str, detail: &str, ok: bool, names: &HashMap<
         },
         "org.invite_accept" => return format!("The invitation for {email} could not be accepted"),
         "org.invite_expired" => return format!("Someone used the expired invitation link for {email}"),
-        "admin.grant" => format!("Made {email} an admin"),
+        "admin.grant" => match rest_of(detail, "group") {
+            Some(groups) => format!("Made {email} an admin because they are in the sign-in provider group {groups}"),
+            None => format!("Made {email} an admin"),
+        },
+        "admin.revoke" if kv(detail, "group_left").is_some() => format!("Took admin rights away from {email} because they are no longer in an admin group of the sign-in provider"),
         "admin.revoke" => format!("Took admin rights away from {email}"),
         "user.suspend" => format!("Suspended {email}"),
         "user.restore" => format!("Restored access for {email}"),
@@ -448,6 +480,7 @@ fn why_words(detail: &str) -> Option<&'static str> {
         "mac" => Some("The share code authentication did not match"),
         "no_account" => Some("No account has that email yet"),
         "member" => Some("Already a member"),
+        "last_admin" => Some("They are the last admin, so the change was skipped"),
         "pending" => Some("Already invited, not answered yet"),
         // rows recorded before the two were told apart
         "already" => Some("Already a member, or already invited"),
@@ -462,6 +495,8 @@ fn reason_words(action: &str, outcome: &str) -> String {
     match (action, outcome) {
         // `vaults::service::invite_member_inner` refuses both with a plain bad request
         ("vault.invite", "validation.invalid") => "Already a member or invited, or no account has that email",
+        // `vaults::service::add_member_inner`: a personal space, an unknown or suspended account, or someone already in
+        ("vault.add_member", "validation.invalid") => "Not a shared space, no account has that email, the account is suspended, or they are already a member or invited",
         ("vault.join" | "vault.decline", "validation.invalid") => "There was no invitation waiting",
         ("vault.transfer", "validation.invalid") => "They already own it, or aren't a member",
         (_, "auth.not_found") => "No such account",
@@ -624,6 +659,10 @@ pub(crate) struct PersonRow {
     #[serde(default)]
     #[surreal(default)]
     pub(crate) admin: Option<bool>,
+    /// How the `admin` flag was granted: `hand`, `group`, `both` (see `migrations/control/0018`); none on an old row.
+    #[serde(default)]
+    #[surreal(default)]
+    pub(crate) admin_source: Option<String>,
     #[serde(default)]
     #[surreal(default)]
     pub(crate) suspended_at: Option<Datetime>,
@@ -665,7 +704,8 @@ struct Person {
     /// Shared spaces this person is an active member of (their personal space not counted).
     shared_spaces: i64,
     /// Why this person is an admin: `creator` (the first account), `operator` (listed in the server's
-    /// admin emails), `granted` (made an admin in the app), or empty for a member.
+    /// admin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave
+    /// the group), `granted` (made an admin in the app), or empty for a member.
     admin: String,
     /// `admin` or `member`.
     role: String,
@@ -706,7 +746,7 @@ struct CountRow {
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
-struct SignupPolicy {
+pub(crate) struct SignupPolicy {
     /// `open`, `invite` or `closed`.
     mode: String,
     /// The policy in words.
@@ -715,6 +755,22 @@ struct SignupPolicy {
     allowlist: Vec<String>,
     /// Emails the server lists as admins (`EUNOMIA_ADMIN_EMAILS`). Empty unless you are the server's operator.
     operators: Vec<String>,
+    /// `SIGNUP_LOCKED` is set: the server's environment decides, and this cannot be changed from Settings.
+    locked: bool,
+    /// Where `mode` comes from: `settings` (an admin chose it here) or `environment` (the `SIGNUP` setting).
+    source: String,
+    /// What the `SIGNUP` environment setting says, whether or not it is in force.
+    environment_mode: String,
+    /// An admin chose to hide the email and password form on the sign-in page.
+    hide_password_form: bool,
+    /// Whether a single sign-on provider is set up, which hiding the password form needs.
+    sso_available: bool,
+    /// `SHOW_PASSWORD_FORM` is set on the server, so the form shows whatever the choice above says.
+    password_form_forced: bool,
+    /// When it was last changed in Settings, and by whom (their email).
+    #[schema(value_type = Option<String>)]
+    updated_at: Option<Datetime>,
+    updated_by: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -727,18 +783,29 @@ fn emails_of(list: &str) -> Vec<String> {
     list.split(',').map(crate::models_user::normalize_email).filter(|e| !e.is_empty()).collect()
 }
 
-/// The `SIGNUP` value as `routers::auth::signup_allowed` reads it: empty or `open` is open, unknown closes.
-fn signup_policy(mode: &str, allowlist: &str, operators: &str) -> SignupPolicy {
-    let (mode, summary) = match mode.trim().to_ascii_lowercase().as_str() {
-        "" | "open" => ("open", "Anyone can sign up"),
-        "invite" => ("invite", "Invite only: emails on the allowlist"),
-        _ => ("closed", "Closed: nobody new can sign up"),
-    };
+fn signup_summary(mode: crate::signup::Mode) -> &'static str {
+    match mode {
+        crate::signup::Mode::Open => "Anyone can sign up",
+        crate::signup::Mode::Invite => "Invite only: emails on the allowlist",
+        crate::signup::Mode::Closed => "Closed: nobody new can sign up",
+    }
+}
+
+/// The sign-up policy in force, as the screens show it. `operators` is `EUNOMIA_ADMIN_EMAILS`.
+fn signup_policy(p: &crate::signup::Policy, operators: &str, sso_available: bool) -> SignupPolicy {
     SignupPolicy {
-        mode: mode.into(),
-        summary: summary.into(),
-        allowlist: if mode == "invite" { emails_of(allowlist) } else { Vec::new() },
+        mode: p.mode.as_str().into(),
+        summary: signup_summary(p.mode).into(),
+        allowlist: if p.mode == crate::signup::Mode::Invite { p.allowlist.clone() } else { Vec::new() },
         operators: emails_of(operators),
+        locked: p.locked,
+        source: p.source.as_str().into(),
+        environment_mode: p.env_mode.as_str().into(),
+        hide_password_form: p.hide_password_form,
+        sso_available,
+        password_form_forced: crate::signup::password_form_forced(),
+        updated_at: p.updated_at,
+        updated_by: p.updated_by.clone(),
     }
 }
 
@@ -749,7 +816,7 @@ pub(crate) fn admin_source(row: &PersonRow, creator: Option<&RecordId>) -> &'sta
     } else if authz::stored_email_is_operator(row.email_lc.as_deref()) {
         "operator"
     } else if row.admin == Some(true) {
-        "granted"
+        if row.admin_source.as_deref() == Some("group") { "group" } else { "granted" }
     } else {
         ""
     }
@@ -757,7 +824,7 @@ pub(crate) fn admin_source(row: &PersonRow, creator: Option<&RecordId>) -> &'sta
 
 /// True when some account other than `target` is an admin and not suspended: the workspace keeps an
 /// admin after `target` loses admin rights or is suspended.
-fn another_admin_left(rows: &[PersonRow], creator: Option<&RecordId>, target: &RecordId) -> bool {
+pub(crate) fn another_admin_left(rows: &[PersonRow], creator: Option<&RecordId>, target: &RecordId) -> bool {
     rows.iter().any(|r| &r.id != target && r.suspended_at.is_none() && !admin_source(r, creator).is_empty())
 }
 
@@ -850,8 +917,8 @@ pub(crate) async fn people_report(state: &AppState, user: &User) -> AppResult<Pe
         })
         .collect();
 
-    let env = |k: &str| std::env::var(k).unwrap_or_default();
-    let mut signup = signup_policy(&env("SIGNUP"), &env("SIGNUP_ALLOWLIST"), &env("EUNOMIA_ADMIN_EMAILS"));
+    let stored = crate::signup::policy(&state.control).await?;
+    let mut signup = signup_policy(&stored, &std::env::var("EUNOMIA_ADMIN_EMAILS").unwrap_or_default(), sso_available(state));
     // the operator list and the instance-wide allowlist (other organisations' invitees) are the server
     // operator's: an admin granted in the app sees the policy in words only
     let operator = authz::is_operator(&state.control, user).await? || creator.as_ref() == Some(&user.id);
@@ -949,23 +1016,39 @@ async fn set_admin(State(state): State<AppState>, user: User, Path(user_id): Pat
     let row = rows.iter().find(|r| r.id == target).expect("checked in target_of");
     let source = admin_source(row, creator.as_ref());
     let email = row.email.clone();
-    if !body.admin {
+    let layer = row.admin_source.as_deref();
+    // (the flag, how it was granted) after this change; `None` flag takes the rights away
+    let (flag, how): (Option<bool>, Option<&str>) = if !body.admin {
         match source {
             "creator" => return Err(AppError::bad_request("This is the account that set up the workspace. It is always an admin.")),
             "operator" => return Err(AppError::bad_request("The server's settings list this account as an admin, so it can't be changed here.")),
             "" => return Ok(Json(people_report(&state, &user).await?)),
+            // the provider's groups own this flag: taking it away here would be undone at their next sign-in
+            "group" => {
+                return Err(AppError::bad_request(
+                    "This person is an admin because of a group in your sign-in provider. Remove them from that group there, and they lose it at their next sign-in.",
+                ))
+            }
             _ => {}
         }
         if !another_admin_left(&rows, creator.as_ref(), &target) {
             return Err(AppError::bad_request("The workspace needs at least one admin. Make someone else an admin first."));
         }
+        // a hand grant on top of a group grant goes; the group's stays
+        if layer == Some("both") { (Some(true), Some("group")) } else { (None, None) }
+    } else if source == "group" {
+        // a hand grant on top of the group's: it survives the person leaving the group
+        (Some(true), Some("both"))
     } else if !source.is_empty() {
         return Ok(Json(people_report(&state, &user).await?));
-    }
+    } else {
+        (Some(true), Some("hand"))
+    };
     store::control::USER_SET_ADMIN
         .on(&state.control)
         .bind(("id", target.clone()))
-        .bind(("admin", body.admin.then_some(true)))
+        .bind(("admin", flag))
+        .bind(("source", how.map(str::to_string)))
         .await?
         .check()?;
     let action = if body.admin { "admin.grant" } else { "admin.revoke" };
@@ -1131,6 +1214,118 @@ async fn put_security(State(state): State<AppState>, user: User, headers: Header
     Ok(Json(security_out(&state).await?))
 }
 
+// ---------------------------------------------------------------- who may sign up
+
+/// A single sign-on provider is configured and turned on, so the sign-in page has something to offer instead of a password.
+fn sso_available(state: &AppState) -> bool {
+    state.settings.auth.oidc.is_some() && state.settings.auth.mode != crate::oidc::AuthMode::Password
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+struct SignupChange {
+    /// `open` (anyone can create an account), `invite` (only the emails on the allowlist, and people with an
+    /// invitation link) or `closed` (only people with an invitation link). Leave out to keep it as it is.
+    #[serde(default)]
+    mode: Option<String>,
+    /// The emails that may sign up while `mode` is `invite`. Replaces the whole list. Leave out to keep it.
+    #[serde(default)]
+    allowlist: Option<Vec<String>>,
+    /// Hide the email and password form on the sign-in page, so people use the single sign-on button. Refused
+    /// unless a single sign-on provider is set up and your own account is linked to it. Leave out to keep it.
+    #[serde(default)]
+    hide_password_form: Option<bool>,
+}
+
+const MAX_SIGNUP_ALLOWLIST: usize = 500;
+
+async fn signup_out(state: &AppState) -> AppResult<SignupPolicy> {
+    let p = crate::signup::policy(&state.control).await?;
+    Ok(signup_policy(&p, &std::env::var("EUNOMIA_ADMIN_EMAILS").unwrap_or_default(), sso_available(state)))
+}
+
+#[utoipa::path(
+    operation_id = "getServerSignup",
+    get,
+    path = "/api/admin/signup",
+    tag = "admin",
+    summary = "Who may create an account on this server, and whether the password form is shown (server operators only)",
+    responses((status = 200, body = SignupPolicy), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = []), ("bearer" = [])),
+)]
+async fn get_signup(State(state): State<AppState>, user: User) -> AppResult<Json<SignupPolicy>> {
+    require_operator(&state, &user).await?;
+    Ok(Json(signup_out(&state).await?))
+}
+
+#[utoipa::path(
+    operation_id = "setServerSignup",
+    put,
+    path = "/api/admin/signup",
+    tag = "admin",
+    summary = "Change who may create an account, or hide the password form (server operators only, browser session)",
+    description = "Server-wide: it affects every organisation on the host, so only the account that set up the server or an email in `EUNOMIA_ADMIN_EMAILS` may change it. The `SIGNUP` environment setting is the starting value; a choice saved here wins from then on, unless `SIGNUP_LOCKED` is set, which pins the environment's value and makes this refuse changes (409). The first account on an empty server and organisation invitation links work whatever the mode. Hiding the password form needs a single sign-on provider and your own account linked to it, and `SHOW_PASSWORD_FORM=1` on the server (or `?password=1` on the sign-in page) shows the form again.",
+    request_body = SignupChange,
+    responses((status = 200, body = SignupPolicy), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
+    security(("cookie" = [])),
+)]
+async fn put_signup(State(state): State<AppState>, user: User, Json(body): Json<SignupChange>) -> AppResult<Json<SignupPolicy>> {
+    authz::require_session()?;
+    require_operator(&state, &user).await?;
+    let current = crate::signup::policy(&state.control).await?;
+    if current.locked {
+        return Err(AppError::coded(ErrorCode::DbConflict, "Sign-up is set by the server's SIGNUP setting (SIGNUP_LOCKED is on), so it can't be changed here. Change SIGNUP in the server's environment and restart."));
+    }
+    let mode = match body.mode.as_deref() {
+        None => None,
+        Some(m) => Some(crate::signup::Mode::parse(m).ok_or_else(|| AppError::bad_request("Sign-up must be open, invite or closed."))?),
+    };
+    let allowlist = match &body.allowlist {
+        None => None,
+        Some(list) => {
+            if list.len() > MAX_SIGNUP_ALLOWLIST {
+                return Err(AppError::bad_request(format!("The allowlist can hold {MAX_SIGNUP_ALLOWLIST} emails at most.")));
+            }
+            let mut out: Vec<String> = Vec::new();
+            for raw in list {
+                let email = crate::models_user::normalize_new_email(raw).map_err(|_| AppError::bad_request(format!("\"{}\" is not a usable email address.", raw.trim().chars().take(80).collect::<String>())))?;
+                if !out.contains(&email) {
+                    out.push(email);
+                }
+            }
+            Some(out)
+        }
+    };
+    if body.hide_password_form == Some(true) && !current.hide_password_form {
+        if !sso_available(&state) {
+            return Err(AppError::bad_request("There is no single sign-on provider set up on this server, so the password form can't be hidden: nobody could sign in."));
+        }
+        // the person turning it on must be able to get back in through the provider
+        let mut res = store::control::IDENTITY_LIST_FOR_USER.on(&state.control).bind(("user", user.id.clone())).await?;
+        let linked: Vec<serde_json::Value> = res.take(0)?;
+        if linked.is_empty() {
+            return Err(AppError::bad_request("Sign in once with the single sign-on button on your own account first, so you are not locked out when the password form is hidden."));
+        }
+    }
+    let mut changed: Vec<String> = Vec::new();
+    if let Some(m) = mode.filter(|m| *m != current.mode || current.source != crate::signup::Source::Settings) {
+        changed.push(format!("mode={}", m.as_str()));
+    }
+    if let Some(l) = &allowlist
+        && *l != current.allowlist
+    {
+        changed.push(format!("allowlist={}", l.len()));
+    }
+    if let Some(h) = body.hide_password_form.filter(|h| *h != current.hide_password_form) {
+        changed.push(format!("password_form={}", if h { "hidden" } else { "shown" }));
+    }
+    if changed.is_empty() {
+        return Ok(Json(signup_out(&state).await?));
+    }
+    crate::signup::save(&state.control, mode, allowlist.as_deref(), body.hide_password_form, &user.id).await?;
+    crate::audit::record_as_caller_detail(&state.control, &user.id, "server.signup", "", "ok", &changed.join(" ")).await;
+    Ok(Json(signup_out(&state).await?))
+}
+
 // ---------------------------------------------------------------- other people's API tokens
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -1203,7 +1398,7 @@ async fn revoke_person_token(
 }
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(get_workspace_audit, get_people, set_admin, set_suspended, get_person_tokens, revoke_person_token, get_security, put_security))]
+#[openapi(paths(get_workspace_audit, get_people, set_admin, set_suspended, get_person_tokens, revoke_person_token, get_security, put_security, get_signup, put_signup))]
 pub struct Doc;
 
 #[cfg(test)]
@@ -1220,6 +1415,17 @@ mod tests {
         assert_eq!(describe("vault.delete", "x", "", true, &n), "Deleted the space x");
         assert_eq!(describe("vault.member_remove", "x", "email=a@b.c", false, &n), "Couldn't remove a@b.c from x");
         assert_eq!(describe("vault.invite", "Team", "email=a@b.c role=member", false, &n), "Couldn't invite a@b.c to Team");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=member", true, &n), "Added a@b.c to Team");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=owner", true, &n), "Added a@b.c to Team as an owner");
+        assert_eq!(describe("vault.add_member", "Team", "email=a@b.c role=member", false, &n), "Couldn't add a@b.c to Team");
+        assert_eq!(
+            describe("vault.group_add", "Team", "email=a@b.c role=member group=eng, ops", true, &n),
+            "Added a@b.c to Team because they are in the sign-in provider group eng, ops"
+        );
+        assert_eq!(
+            describe("vault.group_remove", "Team", "email=a@b.c", true, &n),
+            "Removed a@b.c from Team because they are no longer in the sign-in provider group that added them"
+        );
         assert_eq!(describe("peer.left", "Team", "", false, &n), "Another Cupel stopped syncing Team (it keeps its copy) (didn't go through)");
         assert_eq!(reason_words("vault.invite", "validation.invalid"), "Already a member or invited, or no account has that email");
         assert_eq!(why_words("email=a@b.c role=member why=no_account"), Some("No account has that email yet"));
@@ -1323,6 +1529,7 @@ mod tests {
             email_lc: None,
             created_at: None,
             admin: admin.then_some(true),
+            admin_source: None,
             suspended_at: suspended.then(Datetime::now),
             legal_hold_at: None,
             mfa: false,
@@ -1346,10 +1553,13 @@ mod tests {
 
     #[test]
     fn signup_policy_in_words() {
-        assert_eq!(signup_policy("", "", "").summary, "Anyone can sign up");
-        let p = signup_policy(" Invite ", "A@x.test, b@x.test", "root@x.test");
-        assert_eq!((p.mode.as_str(), p.allowlist.len(), p.operators[0].as_str()), ("invite", 2, "root@x.test"));
-        assert_eq!(signup_policy("nope", "a@x.test", "").mode, "closed");
-        assert!(signup_policy("closed", "a@x.test", "").allowlist.is_empty());
+        let env = |pairs: &[(&str, &str)]| crate::signup::EnvPolicy::from_vars(|k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        let policy = |pairs: &[(&str, &str)]| signup_policy(&crate::signup::resolve(&env(pairs), &Default::default()), "", false);
+        assert_eq!(policy(&[]).summary, "Anyone can sign up");
+        let p = signup_policy(&crate::signup::resolve(&env(&[("SIGNUP", " Invite "), ("SIGNUP_ALLOWLIST", "A@x.test, b@x.test")]), &Default::default()), "root@x.test", true);
+        assert_eq!((p.mode.as_str(), p.allowlist.len(), p.operators[0].as_str(), p.sso_available, p.source.as_str()), ("invite", 2, "root@x.test", true, "environment"));
+        assert_eq!(policy(&[("SIGNUP", "nope"), ("SIGNUP_ALLOWLIST", "a@x.test")]).mode, "closed");
+        assert!(policy(&[("SIGNUP", "closed"), ("SIGNUP_ALLOWLIST", "a@x.test")]).allowlist.is_empty());
+        assert!(policy(&[("SIGNUP_LOCKED", "1")]).locked);
     }
 }

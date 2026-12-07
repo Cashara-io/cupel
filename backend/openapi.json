@@ -1704,6 +1704,190 @@
         ]
       }
     },
+    "/api/admin/signup": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Who may create an account on this server, and whether the password form is shown (server operators only)",
+        "operationId": "getServerSignup",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Change who may create an account, or hide the password form (server operators only, browser session)",
+        "description": "Server-wide: it affects every organisation on the host, so only the account that set up the server or an email in `EUNOMIA_ADMIN_EMAILS` may change it. The `SIGNUP` environment setting is the starting value; a choice saved here wins from then on, unless `SIGNUP_LOCKED` is set, which pins the environment's value and makes this refuse changes (409). The first account on an empty server and organisation invitation links work whatever the mode. Hiding the password form needs a single sign-on provider and your own account linked to it, and `SHOW_PASSWORD_FORM=1` on the server (or `?password=1` on the sign-in page) shows the form again.",
+        "operationId": "setServerSignup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupPolicy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
+    "/api/answers": {
+      "get": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "The answers saved in a space",
+        "description": "Newest first, stale ones included. A saved answer is never a fact and never evidence.",
+        "operationId": "listSavedAnswers",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "query",
+            "description": "the space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/answers/{answer_id}": {
+      "delete": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "Delete a saved answer",
+        "operationId": "deleteSavedAnswer",
+        "parameters": [
+          {
+            "name": "answer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [
@@ -10424,6 +10608,277 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/direct-members": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Add someone to a shared space without an invitation",
+        "description": "Makes an existing account of the same organisation an active member of a shared space at once: no invitation to accept. Allowed to an owner of the space, and to an owner or admin of the organisation (who may add `member`s only, and not themselves). Refused for a personal space, a suspended account, someone who already has a membership or invitation, and an account outside the caller's organisation. Needs the `vaults:admin` scope. Audited as `vault.add_member`.",
+        "operationId": "addMemberDirectly",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/vaults/{vault_id}/dreams": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "A space's dreams",
+        "description": "The tidy-up passes agents ran on the space with `dream` (newest first): who, when, how many changes, whether undone, and whether the caller may undo it (the person who ran it, or an owner).",
+        "operationId": "listVaultDreams",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DreamRun"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/vaults/{vault_id}/dreams/{run_id}/undo": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Undo a dream",
+        "description": "Reverts what a dream changed, newest first, in one transaction: links it made are removed and fields it edited are put back unless they changed since (those are listed in `skipped`, and the rest is still reverted). The person who ran it or an owner of the space may; once only. Facts are never touched.",
+        "operationId": "undoVaultDream",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/vaults/{vault_id}/export.zip": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Download the space as markdown files (owner)",
+        "description": "A zip of `README.md`, `index.md` and one page per entity under `entities/`. The download is plain files: anyone who has them can read everything in the space. Owner only, with the `vaults:admin` scope.",
+        "operationId": "exportVaultMarkdown",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ZIP of markdown files",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/vaults/{vault_id}/health": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "What in a space needs attention",
+        "description": "The stored health report: entities with no links, thin entities, stuck summaries, facts that name an entity their subject is not linked to, likely duplicates and the structural checks of the integrity check. Never runs a scan: `{\"status\": \"pending\"}` until the background job has produced one.",
+        "operationId": "getVaultHealth",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/integrity": {
       "get": {
         "tags": [
@@ -11929,6 +12384,62 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/skills-as-resources": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Let connected AI apps load this space's owners' skills as resources (owner, browser session only)",
+        "operationId": "setVaultSkillsAsResources",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillsAsResourcesBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillsAsResourcesOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/transfer": {
       "post": {
         "tags": [
@@ -12808,6 +13319,20 @@
           }
         }
       },
+      "AnswerList": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedAnswerOut"
+            }
+          }
+        }
+      },
       "AuditCategory": {
         "type": "string",
         "description": "Which kind of event a filter chip asks for.",
@@ -13598,7 +14123,9 @@
         "required": [
           "has_users",
           "auth_mode",
-          "email_enabled"
+          "email_enabled",
+          "signup",
+          "password_form"
         ],
         "properties": {
           "auth_mode": {
@@ -13618,6 +14145,14 @@
               "null"
             ],
             "description": "The button label (\"Continue with {oidc_provider}\") when an OpenID Connect provider is configured."
+          },
+          "password_form": {
+            "type": "boolean",
+            "description": "Whether the login page shows the email and password form. `false` only when an admin hid it and single\nsign-on is set up (and the server's `SHOW_PASSWORD_FORM` is not on); `/login?password=1` shows it anyway."
+          },
+          "signup": {
+            "type": "string",
+            "description": "Who may create an account: `open`, `invite` (only listed emails) or `closed` (only invitation links).\nThe login page offers \"Sign up\" unless this is `closed`. An empty server always reads `open`: its first\naccount can always register. The allowlist itself is never public."
           }
         }
       },
@@ -13813,6 +14348,33 @@
           "new_password": {
             "type": "string",
             "description": "The same rules as sign-up (8 characters, at most 72 bytes)."
+          }
+        }
+      },
+      "ChangeLogCheck": {
+        "type": "object",
+        "required": [
+          "count",
+          "behind",
+          "top",
+          "counter"
+        ],
+        "properties": {
+          "behind": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1 when the counter is behind the log, else 0."
+          },
+          "counter": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "top": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -15135,6 +15697,91 @@
           }
         }
       },
+      "DreamRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "started_at",
+          "ends_at",
+          "changes",
+          "undone",
+          "can_undo"
+        ],
+        "properties": {
+          "can_undo": {
+            "type": "boolean",
+            "description": "The caller may undo it: it is not undone, and they ran it or own the space."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "undone": {
+            "type": "boolean"
+          },
+          "user_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Who ran it."
+          }
+        }
+      },
+      "DuplicateCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "capped",
+          "examples"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The check stopped at 10,000 pairs: there may be more."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateExample"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pairs found, less the examples dropped since (an entity gone)."
+          }
+        }
+      },
+      "DuplicateExample": {
+        "type": "object",
+        "description": "Two entities of one kind that are probably the same thing; `left` has the smaller id.",
+        "required": [
+          "left",
+          "right"
+        ],
+        "properties": {
+          "left": {
+            "$ref": "#/components/schemas/PairEntity"
+          },
+          "right": {
+            "$ref": "#/components/schemas/PairEntity"
+          }
+        }
+      },
       "EnabledBody": {
         "type": "object",
         "required": [
@@ -15200,6 +15847,34 @@
           "secret": {
             "type": "string",
             "description": "The secret in base32, for typing into an authenticator app by hand. Shown only now."
+          }
+        }
+      },
+      "EntityCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "examples"
+        ],
+        "properties": {
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExampleEntity"
+            },
+            "description": "The first 200 of them in catalogue order (table, then name), as named now; one deleted since is left out."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the check says nothing, when it was skipped."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Every entity the check found."
           }
         }
       },
@@ -15582,6 +16257,26 @@
           }
         }
       },
+      "ExampleEntity": {
+        "type": "object",
+        "description": "An entity named in a check, as it is now.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "ExportRow": {
         "type": "object",
         "description": "What the exports list shows (never the archive).",
@@ -15734,6 +16429,23 @@
           "secret": {
             "type": "string",
             "description": "Shown once. Send it as `Authorization: Bearer <secret>`, or sign the body with it\n(`X-Eunomia-Signature: sha256=<hex HMAC-SHA256>`). Rotate to get a new one."
+          }
+        }
+      },
+      "FactRef": {
+        "type": "object",
+        "description": "The fact a missing link was found in, as it is now.",
+        "required": [
+          "id",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "Untrusted text: written by anyone who could write to the space, or extracted from a document."
           }
         }
       },
@@ -16108,6 +16820,115 @@
             }
           }
         }
+      },
+      "HealthReport": {
+        "type": "object",
+        "description": "The stored report with each example's current name and kind, or `{\"status\": \"pending\"}`.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "change_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The space's change-log counter when the run was queued."
+          },
+          "computed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the checks ran (RFC 3339)."
+          },
+          "likely_duplicate": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/DuplicateCheck",
+                "description": "Entities of one kind that are probably the same thing."
+              }
+            ]
+          },
+          "missing_link": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MissingLinkCheck",
+                "description": "Facts that name an entity their subject is not linked to (a report from before this check has none)."
+              }
+            ]
+          },
+          "no_links": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "ontology_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          },
+          "structural": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StructuralChecks"
+              }
+            ]
+          },
+          "stuck_summary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "thin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EntityCheck"
+              }
+            ]
+          },
+          "vault": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "ready"
+        ]
       },
       "HeldOut": {
         "type": "object",
@@ -18175,6 +18996,58 @@
           }
         }
       },
+      "MissingLinkCheck": {
+        "type": "object",
+        "required": [
+          "total",
+          "capped",
+          "skipped_names",
+          "examples"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The check stopped at 10,000 pairs: there may be more."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MissingLinkExample"
+            },
+            "description": "The first 200 in catalogue order of the fact's subject, as they are now."
+          },
+          "skipped_names": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Names left out because facts of more than 50 different subjects use them: a common word, not a reference."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run)."
+          }
+        }
+      },
+      "MissingLinkExample": {
+        "type": "object",
+        "description": "A fact on `from` that names `to`, which `from` is not linked to.",
+        "required": [
+          "from",
+          "to",
+          "fact"
+        ],
+        "properties": {
+          "fact": {
+            "$ref": "#/components/schemas/FactRef"
+          },
+          "from": {
+            "$ref": "#/components/schemas/PairEntity"
+          },
+          "to": {
+            "$ref": "#/components/schemas/PairEntity"
+          }
+        }
+      },
       "ModelsOut": {
         "type": "object",
         "required": [
@@ -18753,6 +19626,34 @@
           "pending_claim"
         ]
       },
+      "PairEntity": {
+        "type": "object",
+        "description": "An entity named in a pair, as it is now, with its visible aliases.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "aliases"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The aliases a person set (never the internal merge redirects)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PatchBody": {
         "type": "object",
         "properties": {
@@ -18999,7 +19900,7 @@
         "properties": {
           "admin": {
             "type": "string",
-            "description": "Why this person is an admin: `creator` (the first account), `operator` (listed in the server's\nadmin emails), `granted` (made an admin in the app), or empty for a member."
+            "description": "Why this person is an admin: `creator` (the first account), `operator` (listed in the server's\nadmin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave\nthe group), `granted` (made an admin in the app), or empty for a member."
           },
           "can_revoke": {
             "type": "boolean",
@@ -20003,6 +20904,31 @@
           }
         }
       },
+      "RecordsCheck": {
+        "type": "object",
+        "required": [
+          "count",
+          "capped",
+          "ids"
+        ],
+        "properties": {
+          "capped": {
+            "type": "boolean",
+            "description": "The list reached its limit (1,000): there may be more."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Record ids (memories or relations), not entity ids."
+          }
+        }
+      },
       "RecoveryCodesOut": {
         "type": "object",
         "required": [
@@ -20673,6 +21599,53 @@
           }
         }
       },
+      "SavedAnswerOut": {
+        "type": "object",
+        "description": "A saved answer as a tool or route returns it.",
+        "required": [
+          "id",
+          "vault",
+          "question",
+          "answer",
+          "cited",
+          "stale",
+          "mine",
+          "created_at"
+        ],
+        "properties": {
+          "answer": {
+            "type": "string"
+          },
+          "cited": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The memories it rests on (their ids). Only ever memories."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Saved by the caller."
+          },
+          "question": {
+            "type": "string"
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "A cited memory was deleted or changed since the answer was saved: recall no longer returns it."
+          },
+          "vault": {
+            "type": "string",
+            "description": "The space it is filed in (its id)."
+          }
+        }
+      },
       "Seats": {
         "type": "object",
         "description": "Seats in use, in the words the billing service needs.",
@@ -20828,6 +21801,7 @@
           "embedding_model",
           "chat_model",
           "owner_name",
+          "personalise_ranking",
           "sync_intervals",
           "sync_check_connectivity",
           "theme",
@@ -20866,6 +21840,10 @@
           },
           "owner_name": {
             "type": "string"
+          },
+          "personalise_ranking": {
+            "type": "boolean",
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only. Default true."
           },
           "sync_check_connectivity": {
             "type": "boolean",
@@ -20928,6 +21906,13 @@
               "null"
             ],
             "description": "The user's own name, used by email extraction so facts about the mailbox owner have a subject (\"\" = unknown)"
+          },
+          "personalise_ranking": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing."
           },
           "sync_check_connectivity": {
             "type": [
@@ -21006,13 +21991,48 @@
         ],
         "description": "What login and register answer: the signed-in user, or the second step still to do."
       },
+      "SignupChange": {
+        "type": "object",
+        "properties": {
+          "allowlist": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The emails that may sign up while `mode` is `invite`. Replaces the whole list. Leave out to keep it."
+          },
+          "hide_password_form": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Hide the email and password form on the sign-in page, so people use the single sign-on button. Refused\nunless a single sign-on provider is set up and your own account is linked to it. Leave out to keep it."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`open` (anyone can create an account), `invite` (only the emails on the allowlist, and people with an\ninvitation link) or `closed` (only people with an invitation link). Leave out to keep it as it is."
+          }
+        }
+      },
       "SignupPolicy": {
         "type": "object",
         "required": [
           "mode",
           "summary",
           "allowlist",
-          "operators"
+          "operators",
+          "locked",
+          "source",
+          "environment_mode",
+          "hide_password_form",
+          "sso_available",
+          "password_form_forced"
         ],
         "properties": {
           "allowlist": {
@@ -21021,6 +22041,18 @@
               "type": "string"
             },
             "description": "The emails that may sign up when `mode` is `invite`. Empty unless you are the server's operator."
+          },
+          "environment_mode": {
+            "type": "string",
+            "description": "What the `SIGNUP` environment setting says, whether or not it is in force."
+          },
+          "hide_password_form": {
+            "type": "boolean",
+            "description": "An admin chose to hide the email and password form on the sign-in page."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "`SIGNUP_LOCKED` is set: the server's environment decides, and this cannot be changed from Settings."
           },
           "mode": {
             "type": "string",
@@ -21033,9 +22065,34 @@
             },
             "description": "Emails the server lists as admins (`EUNOMIA_ADMIN_EMAILS`). Empty unless you are the server's operator."
           },
+          "password_form_forced": {
+            "type": "boolean",
+            "description": "`SHOW_PASSWORD_FORM` is set on the server, so the form shows whatever the choice above says."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where `mode` comes from: `settings` (an admin chose it here) or `environment` (the `SIGNUP` setting)."
+          },
+          "sso_available": {
+            "type": "boolean",
+            "description": "Whether a single sign-on provider is set up, which hiding the password form needs."
+          },
           "summary": {
             "type": "string",
             "description": "The policy in words."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was last changed in Settings, and by whom (their email)."
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -21092,6 +22149,51 @@
           "space": {
             "type": "string",
             "description": "\"semantic\" (model embeddings) or \"lexical\" (hashed words, no model)"
+          }
+        }
+      },
+      "SkillsAsResourcesBody": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "Whether connected AI apps may load the skills this space's owners saved."
+          }
+        }
+      },
+      "SkillsAsResourcesOut": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean",
+            "description": "The setting after the change."
+          }
+        }
+      },
+      "Skipped": {
+        "type": "object",
+        "required": [
+          "change",
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "description": "`link`, or the field: `name`, `aliases` or `summary`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The link or entity the change was about."
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -21342,6 +22444,29 @@
           "on": {
             "type": "boolean",
             "description": "Only approved kinds and links."
+          }
+        }
+      },
+      "StructuralChecks": {
+        "type": "object",
+        "required": [
+          "dangling_memories",
+          "misfiled_memories",
+          "dangling_relations",
+          "change_log"
+        ],
+        "properties": {
+          "change_log": {
+            "$ref": "#/components/schemas/ChangeLogCheck"
+          },
+          "dangling_memories": {
+            "$ref": "#/components/schemas/RecordsCheck"
+          },
+          "dangling_relations": {
+            "$ref": "#/components/schemas/RecordsCheck"
+          },
+          "misfiled_memories": {
+            "$ref": "#/components/schemas/RecordsCheck"
           }
         }
       },
@@ -21995,6 +23120,31 @@
           }
         }
       },
+      "UndoOut": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "undone",
+          "skipped"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skipped"
+            },
+            "description": "Changes left as they are, each with why. A skip never stops the rest."
+          },
+          "undone": {
+            "type": "integer",
+            "description": "Changes reverted.",
+            "minimum": 0
+          }
+        }
+      },
       "UpdateAck": {
         "type": "object",
         "description": "Body of `POST /update/request` and `/update/check`.",
@@ -22417,7 +23567,8 @@
           "id",
           "name",
           "kind",
-          "role"
+          "role",
+          "skills_as_resources"
         ],
         "properties": {
           "created_at": {
@@ -22440,6 +23591,10 @@
           },
           "role": {
             "type": "string"
+          },
+          "skills_as_resources": {
+            "type": "boolean",
+            "description": "Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser)."
           }
         }
       },

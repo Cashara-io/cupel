@@ -51,7 +51,7 @@ pub struct Repaired {
     pub counter_fixed: bool,
 }
 
-async fn scan(db: &OrgDb, vault: &RecordId) -> AppResult<IntegrityReport> {
+pub(crate) async fn scan(db: &OrgDb, vault: &RecordId) -> AppResult<IntegrityReport> {
     let mut res = store::integrity::SCAN
         .on(db)
         .bind(("vault", vault.clone()))

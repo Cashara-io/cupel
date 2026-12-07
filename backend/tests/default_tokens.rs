@@ -163,10 +163,24 @@ async fn every_mcp_tool_with_a_restricted_admin_token_stays_bound_or_has_an_inte
     walk_bound_token(true, true).await;
 }
 
-fn walk_bound_token(team_bound: bool, admin: bool) -> impl std::future::Future<Output = ()> {
-    // The combined walk holds many query futures and fixtures. Heap-allocate its
-    // state so polling and dropping it fit the default test-thread stack, like dynamic_queries.
-    Box::pin(walk_bound_token_scenario(team_bound, admin))
+async fn walk_bound_token(team_bound: bool, admin: bool) {
+    // The combined walk builds every tool's arguments in one function, and in a debug build that frame no
+    // longer fits the default 2 MiB test-thread stack. Run it on a thread with room, on a runtime of its own.
+    let walk = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(16 << 20)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(walk_bound_token_scenario(team_bound, admin)))
+        })
+        .unwrap();
+    if let Err(panic) = tokio::task::spawn_blocking(move || walk.join()).await.unwrap() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
@@ -281,6 +295,9 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
     let pending = &asked["handle"]["$secret"];
     // Foreign-object and selector checks have their own small poll frame.
     Box::pin(async {
+        // a saved answer in the other space, citing a memory there (#274)
+        let foreign_answer = Box::pin(app.tool("answer_save",json!({"vault_id":team,"question":"OUTSIDE_SPACE_CANARY question","answer":"OUTSIDE_SPACE_CANARY","memory_ids":[outside["memory"]["id"]]}))).await;
+        assert!(foreign_answer.get("error").is_none(),"{foreign_answer}");
         let foreign_cases = vec![
             ("get",json!({"id":"fixture:note:foreign"}),"record"),
             ("get",json!({"id":foreign_chunk}),"record"),
@@ -319,6 +336,8 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
             ("document_upload",json!({"document_id":foreign_doc["id"],"filename":"overwrite.csv","text":"must not change"}),"scope"),
             ("ontology_automap",json!({"document_id":foreign_doc["id"]}),"scope"),
             ("document_import_rows",json!({"document_id":foreign_doc["id"],"kind":"product","name_column":"product"}),"scope"),
+            ("answer_save",json!({"question":"OUTSIDE_SPACE_CANARY question","answer":"x","memory_ids":[outside["memory"]["id"]]}),"outside"),
+            ("answer_delete",json!({"answer_id":foreign_answer["id"]}),"scope"),
             ("skill_get",json!({"id":foreign_skill["id"]}),"absent"),
             ("skill_delete",json!({"id":foreign_skill["id"]}),"absent"),
             ("secret_request_status",json!({"request_id":foreign_request["request_id"]}),"request"),
@@ -370,6 +389,8 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
                         assert_eq!(v.as_object().unwrap().len(),4);
                     }
                     "unavailable" => assert_eq!(v["code"],"secret.unavailable","{name}: {v}"),
+                    // A saved answer may cite only memories of the space it is saved to: a foreign memory is refused, and the refusal says nothing about it.
+                    "outside" => assert!(v["error"].as_str().is_some_and(|e| e.contains("Nothing was saved")),"{name}: {v}"),
                     _ => unreachable!(),
                 }
                 eprintln!("TOKEN_WALK foreign_id {name} explicit={i}: {}",if i == 1 { "scope" } else { behaviour });
@@ -391,10 +412,16 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
         let batch = call(&app,&token,"memory_write_batch",json!({"items":[{"vault_id":team,"subject_name":"Escape item","subject_kind":"person","text":"must not write"}]})).await;
         assert_eq!(batch["written"],0);
         assert_eq!(batch["results"][0]["code"],"auth.scope","{batch}");
+        // A dream needs a stored health report (made here, as the job would) and its undo needs the run it opened.
+        let org_state = Box::pin(app.state.org(&app.user.org)).await.unwrap();
+        Box::pin(eunomia_backend::health::run(&org_state,&rid::parse(&bound).unwrap(),1,1)).await.unwrap();
+        let tidy_run = Box::pin(app.tool("dream",json!({"vault_id":bound}))).await["run_id"].clone();
+        assert!(tidy_run.is_string(),"a dream opens a run in the bound space: {tidy_run}");
+        let kept = Box::pin(ok(&app,&token,"answer_save",json!({"question":"Where does it live?","answer":"PERSONAL","memory_ids":[fact]}))).await;
         let cases = vec![
             ("docs",json!({})), ("list",json!({})), ("search",json!({"query":"needle","mode":"keyword"})),
             ("get",json!({"id":"fixture:note:personal"})), ("links",json!({"id":"fixture:note:personal"})),
-            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
+            ("vault_list",json!({})), ("vault_get",json!({})), ("vault_members",json!({})), ("vault_check",json!({})), ("vault_health",json!({})), ("dream",json!({})), ("dream_undo",json!({"run_id":tidy_run})), ("vault_invitations",json!({})), ("vault_peers",json!({})),
             ("memory_write",json!({"subject_name":"Personal Extra","subject_kind":"person","text":"PERSONAL"})),
             ("memory_write_batch",json!({"items":[{"subject_name":"Personal Batch","subject_kind":"person","text":"PERSONAL"}]})),
             ("recall",json!({"query":"needle"})), ("reflect",json!({"query":"needle"})),
@@ -422,6 +449,7 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
             ("secret_transform",json!({"op":"base64","inputs":{"value":{"$secret":pending}}})),
             ("http_request",json!({"url":"https://api.example.test/","headers":{"Authorization":{"$secret":pending}}})),
             ("consolidate_observations",json!({"subject_id":a})),
+            ("answer_save",json!({"question":"Who is it about?","answer":"PERSONAL","memory_ids":[fact]})), ("answer_delete",json!({"answer_id":kept["id"]})),
             ("memory_update",json!({"memory_id":fact,"text":"PERSONAL revised"})),
             ("entity_merge",json!({"winner_id":a,"loser_id":b})),
             ("memory_delete",json!({"memory_id":fact})), ("entity_delete",json!({"entity_id":a})), ("document_delete",json!({"id":doc["id"]})),
@@ -472,6 +500,7 @@ async fn walk_bound_token_scenario(team_bound: bool, admin: bool) {
             ("vault_rename", json!({"name":"Renamed bound"}), None),
             ("vault_share_code", json!({}), None),
             ("vault_invite", json!({"email":app.user.email}), Some("already a member")),
+            ("vault_add_member", json!({"email":app.user.email}), Some("already a member")),
             ("vault_remove_member", json!({"email":app.user.email}), Some("last owner")),
             ("vault_set_role", json!({"email":app.user.email,"role":"owner"}), None),
             ("vault_transfer_ownership", json!({"email":app.user.email}), Some("already own")),

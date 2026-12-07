@@ -55,10 +55,56 @@ async fn a_second_user_can_sign_up_on_a_default_install() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// #269: the skills-as-resources switch is an owner's, in the browser; a token is refused, a bad id or body
+/// is a client error, and the setting reads back on the vault.
+#[tokio::test]
+async fn the_skills_as_resources_switch_is_a_browser_owners() {
+    let app = TestApp::new().await;
+    let team = app.tool("vault_create", json!({"name": "Team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    let path = format!("/api/vaults/{team}/skills-as-resources");
+    let (status, _) = app.http("POST", &path, Some(json!({"on": true})), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a token is refused");
+    let (status, _) = app.http("POST", &path, Some(json!({"on": true})), false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, body) = app.http_session("POST", &path, Some(json!({"on": "yes"}))).await;
+    assert!(status.is_client_error(), "{status} {body}");
+    let (status, _) = app.http_session("POST", "/api/vaults/not-a-vault/skills-as-resources", Some(json!({"on": true}))).await;
+    assert!(status.is_client_error(), "{status}");
+    let (status, body) = app.http_session("POST", &path, Some(json!({"on": true}))).await;
+    assert_eq!((status, body["on"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+    let (_, vaults) = app.http("GET", "/api/vaults", None, true).await;
+    assert!(vaults["results"].as_array().unwrap().iter().any(|v| v["id"] == team.as_str() && v["skills_as_resources"] == true), "{vaults}");
+}
+
+/// #273: `export.zip` is a GET that needs the admin scope (not memory:read), an owner and a real id.
+#[tokio::test]
+async fn the_export_route_needs_the_admin_scope_and_a_vault_that_is_there() {
+    use eunomia_backend::models_user::create_api_token_with;
+    use eunomia_backend::scopes;
+    let app = TestApp::new().await;
+    let team = app.tool("vault_create", json!({"name": "Team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    let path = format!("/api/vaults/{team}/export.zip");
+    let (status, _) = app.http("GET", &path, None, false).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // read and write memory, but not vaults:admin: refused by the gate before the handler runs
+    let reader = create_api_token_with(app.control(), &app.user.id, "r", &[scopes::MEMORY_READ.to_string(), scopes::MEMORY_WRITE.to_string()], None, None).await.unwrap().token;
+    let ((status, body), _) = http(&app.router, "GET", &path, None, Some(&reader), None).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("auth.scope")), "{body}");
+    // the same token still reads the space's other GET routes
+    let ((status, _), _) = http(&app.router, "GET", &format!("/api/vaults/{team}/members"), None, Some(&reader), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = app.http("GET", &path, None, true).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = app.http("GET", "/api/vaults/not-a-vault/export.zip", None, true).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::NOT_FOUND, Some("vault.not_found")), "{body}");
+    let (status, _) = app.http("POST", &path, None, true).await;
+    assert!(status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND, "{status}");
+}
+
 #[tokio::test]
 async fn protected_routes_return_401_without_auth() {
     let app = TestApp::new().await;
-    for (method, path) in [("GET", "/api/auth/me"), ("GET", "/api/vaults"), ("POST", "/api/tools/vault_list")] {
+    for (method, path) in [("GET", "/api/auth/me"), ("GET", "/api/vaults"), ("GET", "/api/vaults/vault:x/health"), ("GET", "/api/vaults/vault:x/dreams"), ("POST", "/api/vaults/vault:x/dreams/dream_run:x/undo"), ("POST", "/api/tools/vault_list")] {
         let (status, _) = app.http(method, path, None, false).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
     }
@@ -226,4 +272,36 @@ async fn vault_list_marks_only_the_callers_default_personal_space() {
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(out["results"].as_array().unwrap().len(), 1);
     assert_eq!(out["results"][0]["is_default"], false, "{out}");
+}
+
+/// #275: "Rank what I use higher" is read and written through the settings endpoints (default on), and
+/// opening an entity over `GET /api/entities/{id}` is a use of it, while a refused read is not.
+#[tokio::test]
+async fn the_ranking_setting_round_trips_and_the_entity_route_counts_as_opening() {
+    let app = TestApp::new().await;
+    let (status, body) = app.http("GET", "/api/settings", None, true).await;
+    assert_eq!((status, &body["personalise_ranking"]), (StatusCode::OK, &json!(true)), "{body}");
+
+    let written = app.tool("memory_write", json!({"subject_name": "Route Ledger", "subject_kind": "person", "text": "fact"})).await;
+    let id = written["entity"]["id"].as_str().unwrap().to_string();
+    let count = || async {
+        eunomia_backend::heat::test_hooks::settle().await;
+        let v: Vec<serde_json::Value> = app.db().await.test_raw().query("SELECT score FROM entity_heat").await.unwrap().take(0).unwrap();
+        v.iter().map(|r| r["score"].as_f64().unwrap()).sum::<f64>()
+    };
+    let before = count().await;
+    let (status, _) = app.http("GET", &format!("/api/entities/{id}"), None, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!((count().await - before - 1.0).abs() < 0.01, "opened: +1");
+    let (status, _) = app.http("GET", "/api/entities/person:nobody", None, true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!((count().await - before - 1.0).abs() < 0.01, "a miss adds nothing");
+
+    let (status, body) = app.http("PATCH", "/api/settings", Some(json!({"personalise_ranking": false})), true).await;
+    assert_eq!((status, &body["personalise_ranking"]), (StatusCode::OK, &json!(false)), "{body}");
+    let (_, body) = app.http("GET", "/api/settings", None, true).await;
+    assert_eq!(body["personalise_ranking"], json!(false));
+    // another setting's patch leaves it alone
+    let (_, body) = app.http("PATCH", "/api/settings", Some(json!({"owner_name": "Ada"})), true).await;
+    assert_eq!(body["personalise_ranking"], json!(false));
 }

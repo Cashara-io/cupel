@@ -332,6 +332,7 @@ pub async fn prune_due(db: &OrgDb) {
 
 pub const VAULT_CREATED: &str = "created";
 pub const VAULT_RENAMED: &str = "renamed";
+pub const VAULT_SETTINGS_CHANGED: &str = "settings_changed";
 pub const VAULT_DELETED: &str = "deleted";
 pub const VAULT_CLONED: &str = "cloned";
 pub const VAULT_MERGED: &str = "merged";

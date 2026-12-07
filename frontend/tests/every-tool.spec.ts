@@ -149,6 +149,14 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   expect((await ok("recall", { query: "algorithm" })).results.length).toBeGreaterThan(0);
   const reflected = await ok("reflect", { query: "What did Ada publish?" });
   expect(reflected.answer ?? reflected.memories).toBeTruthy();
+  // saved answers: kept with the fact they cite, returned by recall in a field of their own, never a fact
+  const kept = await ok("answer_save", { question: "What did Ada publish?", answer: "The first algorithm, in 1843.", memory_ids: [ada.memory.id] });
+  expect(kept.stale).toBe(false);
+  const withAnswers = await ok("recall", { query: "What did Ada publish?" });
+  expect(withAnswers.saved_answers.map((a: { id: string }) => a.id)).toContain(kept.id);
+  expect(withAnswers.results.every((r: { kind: string }) => r.kind !== "saved_answer")).toBe(true);
+  expect((await call("answer_save", { question: "No citation", answer: "x", memory_ids: [] })).isError).toBe(true);
+  expect((await ok("answer_delete", { answer_id: kept.id })).deleted).toBe(true);
   expect((await ok("memory_delete", { memory_id: babbage.memory.id })).deleted).toBe(true);
   expect((await ok("entity_delete", { entity_id: babbage.entity.id })).deleted).toBe(true);
 
@@ -170,6 +178,7 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   // roles and ownership: promote, demote, hand over and back (an owner always remains)
   expect((await ok("vault_get", { vault_id: team.id })).member_count).toBe(2);
   expect((await ok("vault_check", { vault_id: team.id })).ok).toBe(true);
+  expect((await ok("vault_health", { vault_id: team.id })).status).toMatch(/^(pending|ready)$/); // the stored report; never a scan
   expect((await ok("vault_repair", { vault_id: team.id })).repaired).toBeTruthy();
   expect((await ok("vault_set_role", { vault_id: team.id, email: friend.email, role: "owner" })).role).toBe("owner");
   expect((await ok("vault_set_role", { vault_id: team.id, email: friend.email, role: "member" })).role).toBe("member");
@@ -183,6 +192,15 @@ test("every MCP tool works end to end", async ({ request, baseURL }) => {
   await ok("vault_invite", { vault_id: team.id, email: friend.email });
   expect((await ok("vault_accept_invitation", { vault_id: team.id }, friend.token)).role).toBe("member");
   expect((await ok("vault_remove_member", { vault_id: team.id, email: friend.email })).removed).toBe(true);
+  // added directly: in at once, nothing to accept (#278)
+  await ok("vault_add_member", { vault_id: team.id, email: friend.email });
+  expect((await ok("vault_members", { vault_id: team.id })).results.length).toBe(2);
+  // a tidy-up pass (#276): it opens a run once the space has a health report, and that run can be undone;
+  // until the background job has made the report it opens nothing, and there is no run to undo
+  const dreamt = await ok("dream", { vault_id: team.id });
+  expect(dreamt.status).toMatch(/^(pending|ready)$/);
+  if (dreamt.run_id) expect((await call("dream_undo", { vault_id: team.id, run_id: dreamt.run_id })).isError).toBe(false);
+  else expect((await call("dream_undo", { vault_id: team.id, run_id: "dream_run:none" })).isError).toBe(true);
   await other.dispose();
   for (const v of [team.id, copy.id, both.id]) expect((await ok("vault_delete", { vault_id: v })).deleted).toBe(true);
 

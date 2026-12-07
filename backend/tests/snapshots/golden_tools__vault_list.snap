@@ -10,7 +10,8 @@ expression: stable
       "name": "Personal",
       "kind": "personal",
       "created_at": "<ts>",
-      "role": "owner"
+      "role": "owner",
+      "skills_as_resources": false
     },
     {
       "is_default": false,
@@ -18,7 +19,8 @@ expression: stable
       "name": "Team",
       "kind": "org",
       "created_at": "<ts>",
-      "role": "owner"
+      "role": "owner",
+      "skills_as_resources": false
     }
   ]
 }

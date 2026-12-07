@@ -53,6 +53,8 @@ pub struct Behavior {
     pub alg: &'static str,
     /// the `amr` claim, when set
     pub amr: Option<Value>,
+    /// any further claims (a groups claim, say), added as given
+    pub extra: Vec<(String, Value)>,
 }
 
 impl Default for Behavior {
@@ -70,6 +72,7 @@ impl Default for Behavior {
             kid: Some("key-a".into()),
             alg: "ES256",
             amr: None,
+            extra: Vec::new(),
         }
     }
 }
@@ -91,6 +94,8 @@ pub struct Inner {
     /// the userinfo answer, when the provider keeps the email out of the ID token
     pub userinfo: Option<Value>,
     pub issuer: String,
+    /// the `scope` of the last authorization request
+    pub last_scope: Option<String>,
 }
 
 #[derive(Clone)]
@@ -160,6 +165,7 @@ pub async fn authorize(State(idp): State<Idp>, Query(q): Query<HashMap<String, S
     assert_eq!(q["response_type"], "code");
     assert_eq!(q["code_challenge_method"], "S256");
     assert!(q["scope"].split(' ').any(|s| s == "openid"));
+    idp.inner.lock().unwrap().last_scope = Some(q["scope"].clone());
     let code = format!("code-{}", q["state"].chars().take(8).collect::<String>());
     idp.inner.lock().unwrap().codes.insert(
         code.clone(),
@@ -205,6 +211,9 @@ pub async fn token(State(idp): State<Idp>, headers: HeaderMap, Form(f): Form<Has
     }
     if let Some(a) = &b.amr {
         claims["amr"] = a.clone();
+    }
+    for (k, v) in &b.extra {
+        claims[k.as_str()] = v.clone();
     }
     let id_token = sign(&b, &claims);
     (StatusCode::OK, Json(json!({"access_token": "at-1", "token_type": "Bearer", "id_token": id_token})))
@@ -263,6 +272,9 @@ pub fn settings(mode: AuthMode, issuer: &str) -> Settings {
                 invite_accept_unverified_email: false,
                 require_mfa_claim: false,
                 mfa_acr: Vec::new(),
+                groups_claim: "groups".into(),
+                admin_groups: Vec::new(),
+                space_groups: Vec::new(),
             }),
         },
         ..test_settings()
@@ -272,6 +284,16 @@ pub fn settings(mode: AuthMode, issuer: &str) -> Settings {
 /// An empty install (no users) whose sign-in goes through the mock provider.
 pub async fn app(mode: AuthMode) -> App {
     app_with(mode, false).await
+}
+
+/// [`app`] with the provider configuration changed by `f` (group settings, say).
+pub async fn app_custom(mode: AuthMode, f: impl FnOnce(&mut OidcConfig)) -> App {
+    let (idp, issuer) = Idp::start().await;
+    let mut settings = settings(mode, &issuer);
+    f(settings.auth.oidc.as_mut().expect("oidc settings"));
+    let state = AppState::build(&settings, engine_config()).await.expect("state");
+    let router = eunomia_backend::app(state.clone());
+    App { state, router, idp }
 }
 
 /// [`app`] with `OIDC_EMAIL_VERIFIED_WHEN_ABSENT` set as given.

@@ -427,6 +427,48 @@ expression: info(&db).await
       "kind": {
         "kind": "NORMAL"
       },
+      "name": "dream_run",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "live_key"
+          ],
+          "index": "UNIQUE",
+          "name": "dream_run_live_key_unique",
+          "table": "dream_run"
+        },
+        {
+          "cols": [
+            "user",
+            "started_at"
+          ],
+          "index": "",
+          "name": "dream_run_user_started_idx",
+          "table": "dream_run"
+        },
+        {
+          "cols": [
+            "vault",
+            "started_at"
+          ],
+          "index": "",
+          "name": "dream_run_vault_started_idx",
+          "table": "dream_run"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
       "name": "embed_cache",
       "permissions": {
         "create": false,
@@ -504,6 +546,47 @@ expression: info(&db).await
           "index": "",
           "name": "entity_vault_name_key_idx",
           "table": "entity"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
+      "name": "entity_heat",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "entity"
+          ],
+          "index": "",
+          "name": "entity_heat_entity_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "user",
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_user_vault_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_vault_idx",
+          "table": "entity_heat"
         }
       ]
     },
@@ -1438,6 +1521,55 @@ expression: info(&db).await
       "kind": {
         "kind": "NORMAL"
       },
+      "name": "saved_answer",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "author"
+          ],
+          "index": "",
+          "name": "saved_answer_author_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "cited.*"
+          ],
+          "index": "",
+          "name": "saved_answer_cited_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "question"
+          ],
+          "index": "FULLTEXT ANALYZER cache_text_analyzer BM25(1.2,0.75)",
+          "name": "saved_answer_question_fts",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "vault",
+            "created_at"
+          ],
+          "index": "",
+          "name": "saved_answer_vault_idx",
+          "table": "saved_answer"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
       "name": "secret_provider",
       "permissions": {
         "create": false,
@@ -1512,6 +1644,30 @@ expression: info(&db).await
           "index": "UNIQUE",
           "name": "skill_vault_name_idx",
           "table": "skill"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
+      "name": "space_health",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "vault"
+          ],
+          "index": "UNIQUE",
+          "name": "space_health_vault_idx",
+          "table": "space_health"
         }
       ]
     },

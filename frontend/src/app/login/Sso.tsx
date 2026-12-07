@@ -8,14 +8,33 @@ import { nextPath } from "@/lib/nextPath";
 import type { Failure } from "@/components/ErrorLine";
 
 import { PRODUCT_NAME } from "@/lib/brand";
+const noSubscribe = () => () => {};
+const passwordFromUrl = () => new URLSearchParams(window.location.search).get("password") === "1";
+
 /** How this install lets people in, from the public bootstrap endpoint. `pending` until it answers; a failed
  * request falls back to the password form (the server still refuses what it has turned off). */
 export function useSignIn() {
   const q = useQuery(bootstrapQuery());
   const mode = q.data?.auth_mode ?? "password";
   const provider = mode === "password" ? null : (q.data?.oidc_provider ?? "single sign-on");
-  return { pending: q.isPending, mode, provider, hasUsers: q.data?.has_users, emailEnabled: q.data?.email_enabled ?? false };
+  // a server that has not answered, or an older one, keeps today's behaviour: sign-up offered, password form shown
+  const signup = q.data?.signup ?? "open";
+  // `?password=1` shows the form even when an admin hid it, so a broken single sign-on never locks the admin out
+  const forced = useSyncExternalStore(noSubscribe, passwordFromUrl, () => false);
+  const hidden = q.data?.password_form === false && provider !== null && !forced;
+  return {
+    pending: q.isPending,
+    // a hidden password form reads as a single sign-on only server
+    mode: hidden ? ("oidc" as const) : mode,
+    provider,
+    hasUsers: q.data?.has_users,
+    emailEnabled: q.data?.email_enabled ?? false,
+    signup,
+    signupClosed: signup === "closed" && q.data?.has_users !== false,
+    passwordHidden: hidden,
+  };
 }
+
 
 /** The messages for the `?oidc_error=` codes the callback redirects with. */
 function oidcMessage(code: string, provider: string): string | null {
@@ -50,8 +69,6 @@ function oidcMessage(code: string, provider: string): string | null {
       return null;
   }
 }
-
-const noSubscribe = () => () => {};
 
 /** The failure the callback left in the URL, if any. Read after mount (it needs the query string). */
 export function useOidcError(provider: string | null): Failure | null {

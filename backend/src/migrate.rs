@@ -57,6 +57,12 @@ pub const MIGRATIONS: &[(u32, &str, &str)] = &[
     (44, "audit_chain", include_str!("../migrations/tenant/0044_audit_chain.surql")),
     (45, "erasure", include_str!("../migrations/tenant/0045_erasure.surql")),
     (46, "fact_dates", include_str!("../migrations/tenant/0046_fact_dates.surql")),
+    (47, "space_health", include_str!("../migrations/tenant/0047_space_health.surql")),
+    (48, "dream", include_str!("../migrations/tenant/0048_dream.surql")),
+    (49, "entity_heat", include_str!("../migrations/tenant/0049_entity_heat.surql")),
+    (50, "saved_answer", include_str!("../migrations/tenant/0050_saved_answer.surql")),
+    (51, "skills_as_resources", include_str!("../migrations/tenant/0051_skills_as_resources.surql")),
+    (52, "vault_member_source", include_str!("../migrations/tenant/0052_vault_member_source.surql")),
 ];
 
 /// The tenant schema version this code writes. An org database is current at this version.
@@ -84,6 +90,8 @@ pub const CONTROL_MIGRATIONS: &[(u32, &str, &str)] = &[
     (14, "org_admin_policy", include_str!("../migrations/control/0014_org_admin_policy.surql")),
     (15, "org_plan", include_str!("../migrations/control/0015_org_plan.surql")),
     (16, "ai_usage", include_str!("../migrations/control/0016_ai_usage.surql")),
+    (17, "user_admin_source", include_str!("../migrations/control/0017_user_admin_source.surql")),
+    (18, "signup_setting", include_str!("../migrations/control/0018_signup_setting.surql")),
 ];
 
 /// The first number missing from `list`, which must run 1, 2, 3, ... with no gap. A gap is final:

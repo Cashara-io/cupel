@@ -30,12 +30,16 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         "ontology_coverage" => &["matched/*/phrase", "needs_metric/*/phrase", "uncovered", "suggestion"],
         "entities_neighbourhood" => &["depth"],
         "reflect" => &["answer"],
-        "docs" | "search" | "get" | "list" | "links" | "recall"
+        // A saved answer is someone's derived text, never evidence (`crate::answers`).
+        "recall" => &["saved_answers", "saved_answers_note"],
+        "answer_save" => &["answer", "cited"],
+        "docs" | "search" | "get" | "list" | "links"
         | "entities_search" | "entities_get" | "entities_graph" | "entity_types"
         | "ontology_get" | "ontology_readiness" | "vault_list" | "vault_members"
-        | "vault_invitations" | "vault_get" | "vault_check" | "document_list"
+        | "vault_invitations" | "vault_get" | "vault_check" | "vault_health" | "document_list"
         | "document_get" | "document_download" | "document_export" | "skill_find"
-        | "skill_list" | "skill_get" | "changes_since" | "vault_peers" | "secret_request_status" => &[],
+        | "skill_list" | "skill_get" | "changes_since" | "vault_peers" | "secret_request_status" | "dream" => &[],
+        "dream_undo" => &["run_id"],
         "memory_write" => &["entity/name", "entity/kind", "entity/aliases", "memory/text", "memory/type", "memory/source", "kind_mapped/from"],
         "memory_write_batch" => &["results/*/error", "results/*/kind_mapped/from"],
         "memory_update" => &["text", "type"],
@@ -58,13 +62,14 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         "vault_create" | "vault_clone" | "vault_merge" => &["name", "kind"],
         "vault_rename" => &["name"],
         "vault_invite" => &["vault_id", "user_email", "role"],
-        "vault_set_role" => &["email", "role"],
+        // the answer is `{ email, role }`: both echo the request
+        "vault_set_role" | "vault_add_member" => &["email", "role"],
         "vault_transfer_ownership" => &["email"],
         "vault_share_code" => &["role"],
         "vault_join_shared" => &["name"],
         "secret_transform" => &["name", "op", "lineage", "allowed_hosts", "placements", "allowed_tools"],
         "memory_delete" | "entity_delete" | "entity_merge" | "document_delete" | "skill_delete"
-        | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_accept_invitation"
+        | "answer_delete" | "vault_delete" | "vault_remove_member" | "vault_leave" | "vault_accept_invitation"
         | "vault_decline_invitation" | "vault_repair" | "vault_peer_sync"
         | "secret_request" | "http_request" => &[],
         _ => return None,

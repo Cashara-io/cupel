@@ -42,6 +42,20 @@ test("Settings mints Personal, minimal scopes and 90 days by default", async ({ 
   expect(expiry).toBeLessThanOrEqual(Date.now() + 90 * 86_400_000);
 });
 
+test("Tokens page shows this server's address and the steps to connect with a token", async ({ page, baseURL }) => {
+  await fixture(page);
+  await page.goto("/settings?tab=tokens");
+  const guide = page.getByRole("region", { name: "Connect an AI app with a token" });
+  await expect(guide).toBeVisible();
+  // the real address of this server, not a placeholder
+  await expect(guide.getByText(`${new URL(baseURL!).origin}/mcp`, { exact: true })).toBeVisible();
+  await page.getByLabel("Token name", { exact: true }).fill("Laptop");
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  const created = page.getByRole("status").filter({ hasText: "created" });
+  await expect(created.getByText(`${new URL(baseURL!).origin}/mcp`, { exact: true })).toBeVisible();
+  await expect(created.getByText("API key or bearer token")).toBeVisible();
+});
+
 for (const vaults of ["failed", "missing", "empty"] as const) {
   test(`Settings blocks minting when Personal is ${vaults}`, async ({ page }) => {
     const minted = await fixture(page, vaults);

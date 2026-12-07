@@ -172,6 +172,35 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         }),
     );
 
+    register(
+        registry,
+        "vault_add_member",
+        json!({
+            "type": "object",
+            "properties": {
+                "vault_id": {"type": "string"},
+                "email": {"type": "string"},
+                "role": {"type": "string", "enum": ["owner", "member"], "description": "default member"},
+            },
+            "required": ["vault_id", "email"],
+        }),
+        Arc::new(|state, owner, args| {
+            Box::pin(async move {
+                let a: VaultInviteArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(bad_args(e)),
+                };
+                let vault_id = match parse_rid("vault_id", &a.vault_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                // the service decides by who this is in their own organisation: only the id and the organisation are read
+                let user = crate::models_user::User { id: owner.clone(), email: String::new(), org: state.db.org() };
+                Ok(vaults_tools::vault_add_member(&state.db, &state.control, &user, &vault_id, &a.email, &a.role).await)
+            })
+        }),
+    );
+
     #[derive(serde::Deserialize)]
     struct VaultIdArgs {
         vault_id: String,
@@ -358,6 +387,32 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
             }),
         );
     }
+
+    register(
+        registry,
+        "vault_health",
+        json!({"type": "object", "properties": {"vault_id": {"type": "string"}}, "required": ["vault_id"]}),
+        Arc::new(|state, owner, args| {
+            Box::pin(async move {
+                let a: VaultIdArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(bad_args(e)),
+                };
+                let vault_id = match parse_rid("vault_id", &a.vault_id) {
+                    Ok(v) => v,
+                    Err(e) => return Ok(e),
+                };
+                Ok(match crate::health::read(&state.db, owner, &vault_id).await {
+                    Ok(r) => serde_json::to_value(r).unwrap_or_else(|e| json!({ "error": format!("vault_health: {e}") })),
+                    Err(e) => {
+                        let mut v = e.to_tool_value();
+                        v["error"] = format!("vault_health: {}", e.detail()).into();
+                        v
+                    }
+                })
+            })
+        }),
+    );
 
     register(
         registry,

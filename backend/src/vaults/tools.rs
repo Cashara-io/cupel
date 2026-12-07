@@ -61,6 +61,13 @@ pub async fn vault_invite(db: &OrgDb, control: &ControlDb, owner: &RecordId, vau
     }
 }
 
+pub async fn vault_add_member(db: &OrgDb, control: &ControlDb, user: &crate::models_user::User, vault_id: &RecordId, email: &str, role: &str) -> Value {
+    match service::add_member(db, control, user, vault_id, email, role).await {
+        Ok(v) => serde_json::to_value(v).unwrap_or_else(|e| err("vault_add_member", &e.to_string())),
+        Err(e) => err_app("vault_add_member", &e),
+    }
+}
+
 pub async fn vault_members(db: &OrgDb, control: &ControlDb, owner: &RecordId, vault_id: &RecordId) -> Value {
     match service::list_members(db, control, owner, vault_id).await {
         Ok(v) => json!({ "results": v }),

@@ -37,12 +37,28 @@ pub async fn recall_tool(
     types: Option<&[MemoryType]>,
     vault_ids: &[RecordId],
     history: bool,
+    personalise: bool,
 ) -> AppResult<Value> {
-    let recalled = recall::recall(db, settings, owner, query, time_range_tuple(time_range)?, limit, max_tokens, types, vault_ids, history).await?;
+    let recalled =
+        recall::recall_with(db, settings, owner, query, time_range_tuple(time_range)?, limit, max_tokens, types, vault_ids, history, personalise).await?;
     let mut out = json!({ "results": recalled.items });
+    // saved answers (#274) ride beside the facts in a field of their own: matched on the question only,
+    // never mixed into `results`, and the field is absent when there are none so a client that ignores
+    // it sees the same shape
+    let saved = crate::answers::matching(db, &recalled.searched, &recalled.space_names, query).await;
+    if !saved.is_empty() {
+        out["saved_answers"] = json!(saved);
+        out["saved_answers_note"] = json!(crate::answers::RECALL_NOTE);
+    }
     // only when the search could not finish, so a client that ignores it sees the same shape
     if !recalled.incomplete.is_empty() {
         out["incomplete"] = json!(recalled.incomplete);
+    }
+    // a space that has piled up findings: two cheap queries over the searched spaces, never a failure of the recall
+    match crate::dream::tidy_hint(db, owner, &recalled.searched).await {
+        Ok(Some(hint)) => out["tidy_hint"] = json!(hint),
+        Ok(None) => {}
+        Err(e) => tracing::debug!(error = %e.message, "tidy hint failed"),
     }
     Ok(out)
 }
@@ -54,8 +70,9 @@ pub async fn reflect_tool(
     query: &str,
     vault_ids: &[RecordId],
     limit: usize,
+    personalise: bool,
 ) -> AppResult<Value> {
-    reflect::reflect(db, settings, owner, query, vault_ids, limit).await
+    reflect::reflect(db, settings, owner, query, vault_ids, limit, personalise).await
 }
 
 #[cfg(test)]

@@ -105,6 +105,7 @@ async fn admin_sees_space_events_and_people() {
 // inputs deliberately contain private arguments and a nonexistent foreign vault.
 const DOMAIN_REFUSALS: &[(&str, &str)] = &[
     ("vault_invite", "vault.invite"),
+    ("vault_add_member", "vault.add_member"),
     ("vault_remove_member", "vault.member_remove"),
     ("vault_set_role", "vault.role"),
     ("vault_transfer_ownership", "vault.transfer"),

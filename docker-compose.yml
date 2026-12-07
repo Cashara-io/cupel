@@ -104,6 +104,8 @@ services:
       - RATE_LIMIT_REFRESH_PER_MIN=${RATE_LIMIT_REFRESH_PER_MIN:-300}
       - SIGNUP=${SIGNUP:-open}
       - SIGNUP_ALLOWLIST=${SIGNUP_ALLOWLIST:-}
+      - SIGNUP_LOCKED=${SIGNUP_LOCKED:-}
+      - SHOW_PASSWORD_FORM=${SHOW_PASSWORD_FORM:-}
       - EUNOMIA_SIGNUP_ORG=${EUNOMIA_SIGNUP_ORG:-join}
       - AUTH_MODE=${AUTH_MODE:-password}
       - OIDC_ISSUER=${OIDC_ISSUER:-}
@@ -111,6 +113,9 @@ services:
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
       - OIDC_SCOPES=${OIDC_SCOPES:-}
       - OIDC_PROVIDER_NAME=${OIDC_PROVIDER_NAME:-}
+      - OIDC_ADMIN_GROUPS=${OIDC_ADMIN_GROUPS:-}
+      - OIDC_SPACE_GROUPS=${OIDC_SPACE_GROUPS:-}
+      - OIDC_GROUPS_CLAIM=${OIDC_GROUPS_CLAIM:-}
       - EUNOMIA_ADMIN_EMAILS=${EUNOMIA_ADMIN_EMAILS:-}
       # outgoing email (password reset, invitations); off while SMTP_HOST is empty (docs/deployment.md)
       - SMTP_HOST=${SMTP_HOST:-}

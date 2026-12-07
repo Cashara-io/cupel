@@ -17,6 +17,7 @@ test("every page and tab renders cleanly", async ({ page }) => {
   const pages: [string, RegExp | string][] = [
     ["/", "Which AI app do you use?"],
     ["/connect/claude-code", "Copy and run this command"],
+    ["/connect/mcpfs", "Create a token that can only read"],
     ["/connect/help", "Connection help"],
     ["/chat", "Chat"],
     ["/entities", "People & topics"],
@@ -40,6 +41,15 @@ test("every page and tab renders cleanly", async ({ page }) => {
   // the Memory map opens (its space picker only shows once there is more than one space)
   await expect(page.getByRole("tab", { name: "Memory map" })).toHaveAttribute("aria-selected", "true");
   expect(errors).toEqual([]);
+});
+
+test("Home links to the tokens page, which shows this server's address", async ({ page, baseURL }) => {
+  await registerAndOnboard(page, uniqueEmail("limited"));
+  await page.goto("/");
+  await page.getByRole("link", { name: "Connect with an access token" }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=tokens$/);
+  const guide = page.getByRole("region", { name: "Connect an AI app with a token" });
+  await expect(guide.getByText(`${new URL(baseURL!).origin}/mcp`, { exact: true })).toBeVisible();
 });
 
 test("the sidebar's update badge opens Settings → Updates, from any page including Settings", async ({ page }) => {

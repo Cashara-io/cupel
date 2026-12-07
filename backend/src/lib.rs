@@ -9,13 +9,18 @@ pub mod chat;
 pub mod config;
 pub mod connectors;
 pub mod db;
+pub mod deadline;
 pub mod docs;
+pub mod dream;
 pub mod documents;
 pub mod embeddings;
 pub mod entities;
 pub mod error;
 pub mod extensions;
 pub mod gate;
+pub mod health;
+pub mod answers;
+pub mod heat;
 pub mod integrity;
 pub mod invitations;
 pub mod org_admin;
@@ -29,6 +34,8 @@ pub mod migrate;
 pub mod models_user;
 pub mod oauth;
 pub mod oidc;
+pub mod oidc_groups;
+pub mod signup;
 pub mod operator;
 pub mod ontology;
 pub mod openapi;
@@ -44,6 +51,7 @@ pub mod replay;
 pub mod routers;
 pub mod scopes;
 pub mod secrets;
+pub mod skill_pages;
 pub mod sources;
 pub mod state;
 pub mod store;
@@ -91,6 +99,7 @@ pub fn app_with(state: AppState, limits: ratelimit::RateConfig) -> axum::Router 
         .merge(routers::recovery::router())
         .merge(routers::chat::router())
         .merge(routers::settings::router())
+        .merge(routers::answers::router())
         .merge(routers::audit::router())
         .merge(routers::admin::router())
         .merge(routers::audit_chain::router())

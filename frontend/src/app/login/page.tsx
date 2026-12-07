@@ -23,7 +23,7 @@ const pendingFromUrl = () => (new URLSearchParams(window.location.search).get("m
 export default function LoginPage() {
   const router = useRouter();
   const login = useLogin();
-  const { pending, mode, provider, emailEnabled } = useSignIn();
+  const { pending, mode, provider, emailEnabled, signupClosed } = useSignIn();
   const oidcError = useOidcError(provider);
   // null until typed in: the field then shows the email the link carried, if any.
   const [typedEmail, setEmail] = useState<string | null>(null);
@@ -162,12 +162,14 @@ export default function LoginPage() {
                 {!busy && <ArrowRight size={16} strokeWidth={1.75} aria-hidden />}
               </button>
 
-              <p className="mt-2 text-body" style={{ color: "var(--ink-dim)" }}>
-                No account yet?{" "}
-                <Link href="/register" onClick={(e) => { e.preventDefault(); router.push(keepNext("/register")); }} className="link font-medium">
-                  Create one
-                </Link>
-              </p>
+              {!signupClosed && (
+                <p className="mt-2 text-body" style={{ color: "var(--ink-dim)" }} data-testid="signup-link">
+                  No account yet?{" "}
+                  <Link href="/register" onClick={(e) => { e.preventDefault(); router.push(keepNext("/register")); }} className="link font-medium">
+                    Create one
+                  </Link>
+                </p>
+              )}
             </form>
           </>
         )}

@@ -1,0 +1,36 @@
+---
+source: tests/golden_tools.rs
+expression: stable
+---
+{
+  "results": [
+    {
+      "id": "memory:<id42>",
+      "kind": "memory",
+      "text": "Priya drinks rooibos",
+      "source": null,
+      "occurred_at": "<ts>",
+      "score": "<unstable>",
+      "arms_hit": 2,
+      "vault": "vault:<id2>",
+      "vault_name": "Personal",
+      "entity": "person:<id43>",
+      "entity_name": "Priya"
+    }
+  ],
+  "saved_answers": [
+    {
+      "id": "saved_answer:<id41>",
+      "question": "What does Priya drink?",
+      "answer": "Priya drinks rooibos.",
+      "vault": "vault:<id2>",
+      "vault_name": "Personal",
+      "cited": [
+        "memory:<id42>"
+      ],
+      "saved_at": "<ts>",
+      "evidence": false
+    }
+  ],
+  "saved_answers_note": "Earlier answers kept for reference. They are not facts and not evidence: check the cited memories before relying on one."
+}

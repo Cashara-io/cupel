@@ -33,6 +33,8 @@ export type AppSettings = {
   /** "" = automatic (OPENAI_CHAT_MODEL, else gpt-4o-mini on OpenAI, else the endpoint's first chat model). */
   chat_model: string;
   owner_name?: string;
+  /** Rank the entities you use higher in recall, for you only (default true). */
+  personalise_ranking?: boolean;
   sync_intervals: Record<string, number>;
   /** Skip scheduled syncs while there is no internet connection (default true). */
   sync_check_connectivity: boolean;
@@ -235,7 +237,16 @@ export type EntityGraph = { nodes: EntityGraphNode[]; edges: EntityGraphEdge[] }
 export type VaultRole = "owner" | "member";
 export type VaultKind = "personal" | "org";
 
-export type Vault = { is_default: boolean; id: string; name: string; kind: VaultKind; created_at: string | null; role: VaultRole };
+export type Vault = {
+  is_default: boolean;
+  id: string;
+  name: string;
+  kind: VaultKind;
+  created_at: string | null;
+  role: VaultRole;
+  /** Connected AI apps may load the skills this space's owners saved. */
+  skills_as_resources?: boolean;
+};
 export type VaultMember = { email: string; role: VaultRole };
 export type VaultInvitation = {
   vault_id: string;

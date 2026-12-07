@@ -247,6 +247,38 @@ async fn entities_and_vaults(app: &TestApp) -> Value {
         assert!(keys.iter().flatten().all(|k| *k == k.to_lowercase()), "{kind}: {keys:?}");
     }
 
+    // markdown pages: the catalogue's keyset queries (every table, every starting point), the entity counts
+    // and an entity page's lookups of the other end of a relation
+    {
+        use eunomia_backend::entities::pages::{self, After};
+        pages::catalogue_page(&db, &vault, None, 50).await.unwrap();
+        for t in 0..7 {
+            for (k, n) in [("", ""), ("db", "Thing db")] {
+                pages::catalogue_page(&db, &vault, Some(&After { t, k: k.into(), n: n.into() }), 5).await.unwrap();
+            }
+        }
+        pages::count_entities(&db, &vault).await.unwrap();
+        for table in eunomia_backend::entities::service::ENTITY_TABLES {
+            for from in [eunomia_backend::store::entities::CatalogueFrom::Start, eunomia_backend::store::entities::CatalogueFrom::AfterName, eunomia_backend::store::entities::CatalogueFrom::AfterKind] {
+                eunomia_backend::store::entities::explain_catalogue(&db, table, from)
+                    .bind(("vault", vault.clone())).bind(("limit", 5)).bind(("kind", "db")).bind(("name", "Thing"))
+                    .await.unwrap().check().unwrap();
+            }
+        }
+        // the export's batched page loader: one lookup of rows per entity table
+        {
+            let ids: Vec<surrealdb::types::RecordId> = eunomia_backend::entities::service::ENTITY_TABLES.iter().map(|t| surrealdb::types::RecordId::new(*t, "absent")).collect();
+            let loaded = eunomia_backend::entities::service::load_entity_pages(&db, &vault, &ids, &std::collections::HashMap::new()).await.unwrap();
+            assert!(loaded.iter().all(|(_, page)| page.is_none()));
+        }
+        let person = app.tool("memory_write", json!({"subject_name": "Thing person", "subject_kind": "person", "text": "a person fact"})).await["entity"]["id"].as_str().unwrap().to_string();
+        let custom = app.tool("memory_write", json!({"subject_name": "Thing db", "subject_kind": "db", "text": "a db fact"})).await["entity"]["id"].as_str().unwrap().to_string();
+        let related = app.tool("entity_relate", json!({"from_id": person, "to_id": custom, "label": "reads"})).await;
+        assert!(related.get("error").is_none(), "{related}");
+        let page = eunomia_backend::authz::as_system(eunomia_backend::entities::service::load_entity_page(&db, app.control(), &app.user.id, &eunomia_backend::rid::parse(&person).unwrap())).await.unwrap().unwrap();
+        assert_eq!(page.related.len(), 1);
+    }
+
     // vault clone and merge (find_by_name, entities_in_vault, copy_entity, count_entities)
     let vaults = app.tool("vault_list", json!({})).await;
     let a = vaults["results"][0]["id"].as_str().unwrap().to_string();
@@ -342,6 +374,35 @@ fn composio_queries(app: &TestApp) -> impl std::future::Future<Output = ()> + '_
         assert!(disconnected.credentials_encrypted.is_empty());
         assert!(!storage::select(&db, owner, &disconnected, json!({}), json!({}), true).await.unwrap());
         assert!(storage::replace(&db, key, owner, &rotated, &json!({"access_token":"stale"})).await.unwrap().is_none());
+    })
+}
+
+/// `dream.undo` is built per run from one fragment per change: a link, then a name, a summary and an alias list on
+/// each entity table (the custom one filters on its kind too). One run touches every fragment, then is undone whole.
+fn dream_undo_queries(app: &TestApp) -> impl std::future::Future<Output = ()> + '_ {
+    Box::pin(async move {
+        let listed = app.tool("vault_list", json!({})).await;
+        let vault = listed["results"].as_array().unwrap().iter().find(|v| v["kind"] == "personal").unwrap()["id"].as_str().unwrap().to_string();
+        let mut ids = Vec::new();
+        for (name, kind) in [("Dreamer", "person"), ("Dreamco", "organisation"), ("Dreamville", "location"), ("Dreamdb", "db")] {
+            let w = app.tool("memory_write", json!({"vault_id": vault, "subject_name": name, "subject_kind": kind, "text": format!("{name} exists")})).await;
+            ids.push(w["entity"]["id"].as_str().unwrap().to_string());
+        }
+        let repo = app.tool("code_entity_upsert", json!({"kind": "repository", "name": "dreamrepo", "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        let file = app.tool("code_entity_upsert", json!({"kind": "file", "name": "dreamrepo/main.rs", "parent_id": repo, "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        let symbol = app.tool("code_entity_upsert", json!({"kind": "symbol", "name": "dream_fn", "parent_id": file, "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        ids.extend([repo, file, symbol]);
+        let org = app.state.org(&app.user.org).await.unwrap();
+        eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&vault).unwrap(), 1, 1).await.unwrap();
+        let run = app.tool("dream", json!({"vault_id": vault})).await["run_id"].as_str().expect("a run").to_string();
+        for (n, id) in ids.iter().enumerate() {
+            let out = app.tool("entity_update", json!({"entity_id": id, "name": format!("Tidied {n}"), "summary": "tidied", "aliases": ["alias a", "alias b"], "run_id": run})).await;
+            assert!(out.get("error").is_none(), "{out}");
+        }
+        let linked = app.tool("entity_relate", json!({"from_id": ids[0], "to_id": ids[1], "label": "knows", "run_id": run})).await;
+        assert!(linked.get("error").is_none(), "{linked}");
+        let out = app.tool("dream_undo", json!({"vault_id": vault, "run_id": run})).await;
+        assert_eq!((out["undone"].as_u64(), out["skipped"].as_array().map(Vec::len)), (Some(ids.len() as u64 * 3 + 1), Some(0)), "{out}");
     })
 }
 
@@ -443,6 +504,7 @@ async fn every_dynamic_builder_runs_in_every_combination() {
         entities_and_vaults(&app).await;
         settings_and_connectors(&app).await;
         composio_queries(&app).await;
+        dream_undo_queries(&app).await;
         sync_relation_queries(&app).await;
         export_and_replay(&app).await;
 

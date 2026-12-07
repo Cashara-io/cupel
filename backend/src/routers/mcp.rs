@@ -60,7 +60,7 @@ uploaded CSV onto the ontology, run `ontology_automap`; once an owner approved a
 /// clients that read them, and Claude Code offers MCP prompts as slash commands.
 const SKILL_PROMPT: &str = "eunomia-memory";
 const SKILL_URI: &str = "eunomia://skill";
-const SKILL_DESCRIPTION: &str = concat!("The user's ", crate::product_name!(), " memory skill: when to recall and what to remember.");
+pub(super) const SKILL_DESCRIPTION: &str = concat!("The user's ", crate::product_name!(), " memory skill: when to recall and what to remember.");
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/mcp", post(handle).head(upload_preflight).get(method_not_allowed).delete(method_not_allowed))
@@ -99,6 +99,15 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
         return ([(header::WWW_AUTHENTICATE, crate::oauth::www_authenticate(&state.settings, presented))], err).into_response();
     };
 
+    // on the URL: `pages=N`, how many entity pages `resources/list` lists per space, and
+    // `deadline_ms=N`, how long this client waits for an answer
+    let uri = request.uri().to_string();
+    let query = uri.split_once('?').map(|(_, query)| query);
+    let (pages, deadline_ms) = match (super::mcp_resources::parse_pages(query), parse_deadline(query)) {
+        (Ok(pages), Ok(deadline_ms)) => (pages, deadline_ms),
+        (Err(error), _) | (_, Err(error)) => return error.into_response(),
+    };
+
     let can_upload = super::upload_body::allowed();
     let normal_limit = crate::max_body_bytes();
     let limit = if can_upload { upload_limit(&state) } else { normal_limit };
@@ -114,6 +123,8 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, Json(error_response(Value::Null, -32700, ErrorCode::ValidationInvalid, "Parse error"))).into_response();
     };
+    // the clock starts here: a slow upload of the request is not the server's time
+    let deadline = deadline_ms.map(crate::deadline::Deadline::starting_now);
 
     let upload = |m: &Value| m["method"] == "tools/call" && m["params"]["name"] == "document_upload";
     let upload_only = match &message {
@@ -176,17 +187,33 @@ async fn handle(State(state): State<AppState>, authn: Option<Extension<Authn>>, 
     // tool calls in this request are counted under the client's MCP session, when it sent one
     let session = crate::usage::session_from_header(headers.get("mcp-session-id").and_then(|v| v.to_str().ok()));
     let meter = meter.map(|Extension(m)| m);
-    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond(&state, &user, &message, initializing))).await
+    // boxed: the handlers are a large future, and each wrapper that takes it by value copies it on the stack
+    let respond = crate::deadline::within(deadline, Box::pin(respond(&state, &user, &message, initializing, pages)));
+    crate::usage::with_context(crate::usage::Channel::Mcp, session, crate::gate::with_meter(meter, respond)).await
+}
+
+/// The bounds of `deadline_ms`.
+const DEADLINE_MS: std::ops::RangeInclusive<u64> = 1_000..=120_000;
+
+/// The `deadline_ms=N` parameter of the `/mcp` URL ([`crate::deadline`]). `None` without it; an error
+/// (HTTP 400) for anything but a whole number in [`DEADLINE_MS`].
+fn parse_deadline(query: Option<&str>) -> Result<Option<u64>, AppError> {
+    let mut pairs = query.into_iter().flat_map(|q| q.split('&')).map(|kv| kv.split_once('=').unwrap_or((kv, "")));
+    let Some((_, value)) = pairs.find(|(key, _)| *key == "deadline_ms") else { return Ok(None) };
+    match value.parse::<u64>() {
+        Ok(ms) if DEADLINE_MS.contains(&ms) => Ok(Some(ms)),
+        _ => Err(AppError::bad_request(format!("deadline_ms must be a whole number from {} to {}", DEADLINE_MS.start(), DEADLINE_MS.end()))),
+    }
 }
 
 /// Handles the (already validated) message or batch and builds the HTTP reply; a successful
 /// `initialize` gets a session id ([`new_session_id`]).
-async fn respond(state: &AppState, user: &User, message: &Value, initializing: bool) -> Response {
+async fn respond(state: &AppState, user: &User, message: &Value, initializing: bool, pages: Option<usize>) -> Response {
     let replies: Vec<Value> = match message {
         Value::Array(batch) if !batch.is_empty() => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = handle_message(state, user, m).await {
+                if let Some(r) = handle_message(state, user, m, pages).await {
                     out.push(r);
                 }
             }
@@ -195,7 +222,7 @@ async fn respond(state: &AppState, user: &User, message: &Value, initializing: b
             }
             return Json(Value::Array(out)).into_response();
         }
-        m => handle_message(state, user, m).await.into_iter().collect(),
+        m => handle_message(state, user, m, pages).await.into_iter().collect(),
     };
     match replies.into_iter().next() {
         Some(reply) if initializing && reply.get("result").is_some() => {
@@ -322,7 +349,7 @@ pub(crate) fn origin_allowed(headers: &HeaderMap, cors_allowed_origins: &str) ->
 
 /// One JSON-RPC message in, `Some(response)` for a request, `None` for a
 /// notification or a response from the client.
-async fn handle_message(state: &AppState, user: &User, message: &Value) -> Option<Value> {
+async fn handle_message(state: &AppState, user: &User, message: &Value, pages: Option<usize>) -> Option<Value> {
     let Some(method) = message.get("method").and_then(Value::as_str) else {
         // A client response (result/error) needs no reply; anything else is malformed.
         if message.get("result").is_some() || message.get("error").is_some() {
@@ -350,17 +377,24 @@ async fn handle_message(state: &AppState, user: &User, message: &Value) -> Optio
             result_response(id, json!({ "prompts": prompts }))
         }
         "resources/list" => {
-            let resources: Vec<Value> = may_read_skill()
-                .then(|| json!({ "uri": SKILL_URI, "name": SKILL_PROMPT, "title": concat!(crate::product_name!(), " memory skill"), "description": SKILL_DESCRIPTION, "mimeType": "text/markdown" }))
-                .into_iter()
-                .collect();
-            result_response(id, json!({ "resources": resources }))
+            let skill = may_read_skill()
+                .then(|| json!({ "uri": SKILL_URI, "name": SKILL_PROMPT, "title": concat!(crate::product_name!(), " memory skill"), "description": SKILL_DESCRIPTION, "mimeType": "text/markdown" }));
+            super::mcp_resources::list(state, user, id, &params, pages, skill).await
+        }
+        "resources/templates/list" => result_response(id, super::mcp_resources::templates()),
+        "resources/read" if params.get("uri").and_then(Value::as_str).is_some_and(|u| u != SKILL_URI) => {
+            if !may_read_skill() {
+                return Some(error_response(id, -32602, ErrorCode::AuthScope, "this token lacks the memory:read scope"));
+            }
+            let uri = params.get("uri").and_then(Value::as_str).unwrap_or_default();
+            super::mcp_resources::read(state, user, id, uri).await
         }
         "prompts/get" | "resources/read" => {
             let (key, wanted, unknown) = if method == "prompts/get" { ("name", SKILL_PROMPT, -32602) } else { ("uri", SKILL_URI, -32002) };
             let asked = params.get(key).and_then(Value::as_str).unwrap_or_default();
             if asked != wanted {
-                return Some(error_response(id, unknown, ErrorCode::ResourceNotFound, &format!("Unknown {key}: {asked}")));
+                let message = if method == "prompts/get" { format!("Unknown {key}: {asked}") } else { "Resource not found".to_string() };
+                return Some(error_response(id, unknown, ErrorCode::ResourceNotFound, &message));
             }
             if !may_read_skill() {
                 return Some(error_response(id, -32602, ErrorCode::AuthScope, "this token lacks the memory:read scope"));
@@ -376,7 +410,7 @@ async fn handle_message(state: &AppState, user: &User, message: &Value) -> Optio
 }
 
 /// The user's memory skill (their own, or the built-in one). `None` if it could not be loaded.
-async fn user_skill(state: &AppState, user: &User) -> Option<String> {
+pub(super) async fn user_skill(state: &AppState, user: &User) -> Option<String> {
     let org = state.org(&user.org).await.ok()?;
     crate::routers::settings::memory_skill(&org.db, &user.id).await.ok()
 }
@@ -395,9 +429,10 @@ fn resource_result(body: &str) -> Value {
 }
 
 fn negotiate_version(requested: Option<&str>) -> &'static str {
-    requested
-        .and_then(|r| SUPPORTED_VERSIONS.iter().find(|v| **v == r).copied())
-        .unwrap_or(DEFAULT_VERSION)
+    match requested {
+        None => DEFAULT_VERSION,
+        Some(asked) => SUPPORTED_VERSIONS.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED_VERSIONS[0]),
+    }
 }
 
 fn initialize_result(params: &Value, skill: &str) -> Value {
@@ -502,12 +537,12 @@ async fn call_tool(state: &AppState, user: &User, id: Value, params: &Value) -> 
     result_response(id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
 }
 
-fn result_response(id: Value, result: Value) -> Value {
+pub(super) fn result_response(id: Value, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
 /// JSON-RPC protocol error; `data` carries the same stable `code` and `trace_id` as REST errors.
-fn error_response(id: Value, code: i64, app_code: ErrorCode, message: &str) -> Value {
+pub(super) fn error_response(id: Value, code: i64, app_code: ErrorCode, message: &str) -> Value {
     let data = json!({ "code": app_code.as_str(), "trace_id": crate::telemetry::current_trace_id() });
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message, "data": data } })
 }
@@ -547,8 +582,22 @@ mod tests {
     fn negotiates_supported_versions_and_falls_back() {
         assert_eq!(negotiate_version(Some("2025-03-26")), "2025-03-26");
         assert_eq!(negotiate_version(Some("2025-11-25")), "2025-11-25");
-        assert_eq!(negotiate_version(Some("1999-01-01")), DEFAULT_VERSION);
+        // a version we do not speak, older or newer, is answered with the newest we do
+        assert_eq!(negotiate_version(Some("1999-01-01")), "2025-11-25");
+        assert_eq!(negotiate_version(Some("2026-07-28")), "2025-11-25");
         assert_eq!(negotiate_version(None), DEFAULT_VERSION);
+    }
+
+    #[test]
+    fn reads_the_deadline_from_the_url_within_its_bounds() {
+        assert_eq!(parse_deadline(None).unwrap(), None);
+        assert_eq!(parse_deadline(Some("pages=10&other_deadline_ms=1")).unwrap(), None);
+        for (query, ms) in [("deadline_ms=1000", 1_000), ("pages=2000&deadline_ms=4500", 4_500), ("deadline_ms=120000", 120_000)] {
+            assert_eq!(parse_deadline(Some(query)).unwrap(), Some(ms), "{query}");
+        }
+        for query in ["deadline_ms=999", "deadline_ms=120001", "deadline_ms=10", "deadline_ms=abc", "deadline_ms=", "deadline_ms", "deadline_ms=-1", "deadline_ms=4500ms"] {
+            assert_eq!(parse_deadline(Some(query)).unwrap_err().status, StatusCode::BAD_REQUEST, "{query}");
+        }
     }
 
     #[tokio::test]
@@ -617,8 +666,11 @@ mod tests {
         let list = |method: &'static str| rpc(json!({ "jsonrpc": "2.0", "id": 1, "method": method }));
         let p = crate::authz::as_system(list("prompts/list")).await.unwrap();
         assert_eq!(p["result"]["prompts"][0]["name"], SKILL_PROMPT);
+        // the skill resource is listed first, followed by the spaces' indexes read from the database
+        // (`auth_scopes.rs` covers that listing); with no database to read them from, a credential that may
+        // read gets an error, never a list that silently lacks its spaces
         let r = crate::authz::as_system(list("resources/list")).await.unwrap();
-        assert_eq!(r["result"]["resources"][0]["uri"], SKILL_URI);
+        assert_eq!(r["error"]["code"], -32603, "{r}");
         // no credential in scope (as for a token without memory:read): nothing offered, and get is refused
         assert_eq!(list("prompts/list").await.unwrap()["result"]["prompts"], json!([]));
         assert_eq!(list("resources/list").await.unwrap()["result"]["resources"], json!([]));
@@ -675,7 +727,7 @@ mod tests {
     }
 
     async fn rpc(message: Value) -> Option<Value> {
-        handle_message(&test_state().await, &user(), &message).await
+        handle_message(&test_state().await, &user(), &message, None).await
     }
 
     #[tokio::test]

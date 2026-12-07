@@ -5,18 +5,23 @@ import {
   createVault,
   declineInvitation,
   deleteVault,
+  addMemberDirectly,
+  getVaultHealth,
   inviteMember,
   leaveVault,
   listEntities,
   listInvitations,
   listMembers,
+  listVaultDreams,
   listVaultPendingInvitations,
   listVaults,
   mergeVaults,
   removeMember,
   renameVault,
   setMemberRole,
+  setVaultSkillsAsResources,
   transferOwnership,
+  undoVaultDream,
 } from "@/lib/gen";
 import type { Vault, VaultInvitation, VaultKind, VaultMember, VaultRole } from "@/lib/types";
 import { call } from "./client";
@@ -27,9 +32,11 @@ export const vaultKeys = {
   all: ["vaults"] as const,
   list: () => [...vaultKeys.all, "list"] as const,
   members: (id: string) => [...vaultKeys.all, "members", id] as const,
+  dreams: (id: string) => [...vaultKeys.all, "dreams", id] as const,
   invitations: () => [...vaultKeys.all, "invitations"] as const,
   pending: (id: string) => [...vaultKeys.all, "pending", id] as const,
   counts: (id: string) => [...vaultKeys.all, "counts", id] as const,
+  health: (id: string) => [...vaultKeys.all, "health", id] as const,
 };
 
 /** An invitation to the caller. `invited_by` is the space's owner when it has exactly one, else absent. */
@@ -85,6 +92,35 @@ export const useVaultCounts = (id: string, enabled = true) =>
     enabled,
   });
 
+/** What in a space needs attention. The server never scans for this: it returns the stored report, or
+ * `pending` until the background job has made one, so a pending report is re-read until it arrives. */
+export const useVaultHealth = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: vaultKeys.health(id),
+    queryFn: async () => call(getVaultHealth({ path: { vault_id: id } })),
+    refetchInterval: (q) => (q.state.data?.status === "pending" ? 15_000 : false),
+    enabled,
+  });
+
+/** The tidy-up passes agents ran on a space (`dream`), newest first. */
+export const useVaultDreams = (id: string, enabled = true) =>
+  useQuery({ queryKey: vaultKeys.dreams(id), queryFn: async () => call(listVaultDreams({ path: { vault_id: id } })), enabled });
+
+/** Undo one dream: its links are removed and its edits put back where nobody changed them since. What it
+ * changed shows in the entity pages and the health report, so those are re-read too. */
+export const useUndoDream = (vault: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (runId: string) => call(undoVaultDream({ path: { vault_id: vault, run_id: runId } })),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: vaultKeys.dreams(vault) }),
+        qc.invalidateQueries({ queryKey: vaultKeys.health(vault) }),
+        qc.invalidateQueries({ queryKey: entityKeys.all }),
+      ]),
+  });
+};
+
 // Vault changes reshape what the entity graph and cloud can show (clone, merge, delete, accept), so those refresh too.
 const useVaultMutation = <V, R>(fn: (v: V) => Promise<R>) => {
   const qc = useQueryClient();
@@ -104,6 +140,9 @@ const useVaultMutation = <V, R>(fn: (v: V) => Promise<R>) => {
 
 export const useCreateVault = () =>
   useVaultMutation(({ name, kind = "org" }: { name: string; kind?: VaultKind }) => call(createVault({ body: { name, kind } })));
+/** An owner, in the browser: let connected AI apps load the skills this space's owners saved. */
+export const useSetSkillsAsResources = () =>
+  useVaultMutation(({ id, on }: { id: string; on: boolean }) => call(setVaultSkillsAsResources({ path: { vault_id: id }, body: { on } })));
 export const useRenameVault = () =>
   useVaultMutation(({ id, name }: { id: string; name: string }) => call(renameVault({ path: { vault_id: id }, body: { name } })));
 // Leaving or deleting ends your access: refresh everything except that vault's own members, which would now answer 403.
@@ -131,6 +170,11 @@ export const useDeleteVault = () => useEndAccessMutation((id: string) => call(de
 export const useInviteMember = () =>
   useVaultMutation(({ id, email, role = "member" }: { id: string; email: string; role?: VaultRole }) =>
     call(inviteMember({ path: { vault_id: id }, body: { email, role } })),
+  );
+/** Put an existing account in a shared space at once, with no invitation to accept (an owner, or an organisation admin). */
+export const useAddMemberDirectly = () =>
+  useVaultMutation(({ id, email, role = "member" }: { id: string; email: string; role?: VaultRole }) =>
+    call(addMemberDirectly({ path: { vault_id: id }, body: { email, role } })),
   );
 export const useRemoveMember = () =>
   useVaultMutation(({ id, email }: { id: string; email: string }) => call(removeMember({ path: { vault_id: id, email } })));

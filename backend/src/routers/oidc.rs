@@ -392,7 +392,12 @@ async fn callback(State(state): State<AppState>, https: Option<Extension<Forward
     let next = flow.as_ref().map_or_else(|| "/".to_string(), |f| f.next.clone());
     let from_invitation = flow.as_ref().is_some_and(|f| f.invite.is_some());
     match finish(&state, cfg, flow, &q, &headers).await {
-        Ok((user, mapped, pending)) => {
+        Ok((user, mapped, pending, groups)) => {
+            // The groups of this verified sign-in decide admin rights (OIDC_ADMIN_GROUPS). Not while the link to an
+            // existing account still waits for its second step: that identity is not that account's yet.
+            if mapped != Mapped::LinkPending {
+                crate::oidc_groups::apply(&state, cfg, &user, &groups).await;
+            }
             let actor = Actor { kind: "user", id: user.id.to_string() };
             // an account with its own authenticator always passes it, unless the operator made the provider the
             // judge of MFA (`OIDC_REQUIRE_MFA=true`, whose claim check this token already passed): the same
@@ -458,8 +463,12 @@ async fn callback(State(state): State<AppState>, https: Option<Extension<Forward
     }
 }
 
+/// What a finished provider sign-in hands the callback: the account, how it was mapped, the identity to link after
+/// the second step (if deferred) and the groups this sign-in carried.
+type Finished = (User, Mapped, Option<crate::mfa::PendingLink>, oidc::GroupsClaim);
+
 /// The signed-in account, how it was mapped, and the identity to link after the second step (if deferred).
-async fn finish(state: &AppState, cfg: &OidcConfig, flow: Option<Flow>, q: &CallbackQuery, _headers: &HeaderMap) -> Result<(User, Mapped, Option<crate::mfa::PendingLink>), Fail> {
+async fn finish(state: &AppState, cfg: &OidcConfig, flow: Option<Flow>, q: &CallbackQuery, _headers: &HeaderMap) -> Result<Finished, Fail> {
     let flow = flow.ok_or(Fail::State("no valid flow cookie (expired, missing, or started in another browser)"))?;
     if let Some(e) = &q.error {
         return Err(Fail::Denied(format!("the provider returned error {:?}", e.chars().take(64).collect::<String>())));
@@ -486,23 +495,36 @@ async fn finish(state: &AppState, cfg: &OidcConfig, flow: Option<Flow>, q: &Call
     if cfg.require_mfa_claim && !ident.asserts_mfa(&cfg.mfa_acr) {
         return Err(Fail::NoMfa);
     }
-    // some providers keep the email out of the ID token; the userinfo endpoint (same subject, same access token) has it
-    if ident.email.is_none()
+    // some providers keep the email (or the groups) out of the ID token; the userinfo endpoint (same subject, same
+    // access token) has them
+    let want_groups = cfg.groups_wanted() && ident.groups == oidc::GroupsClaim::Missing;
+    if (ident.email.is_none() || want_groups)
         && let Some(at) = access_token
-        && let Some((email, verified)) = state.oidc.userinfo(&disc, &at, &ident.subject).await
     {
-        ident.email = email;
-        // an explicit claim in the ID token stands (a missing one in userinfo must not turn a false into "absent")
-        if ident.email_verified_absent {
-            ident.email_verified = verified.unwrap_or(false);
-            ident.email_verified_absent = verified.is_none();
+        match state.oidc.userinfo(&disc, &at, &ident.subject, &cfg.groups_claim).await {
+            Some(info) => {
+                if ident.email.is_none() {
+                    ident.email = info.email;
+                    // an explicit claim in the ID token stands (a missing one in userinfo must not turn a false into "absent")
+                    if ident.email_verified_absent {
+                        ident.email_verified = info.email_verified.unwrap_or(false);
+                        ident.email_verified_absent = info.email_verified.is_none();
+                    }
+                }
+                if want_groups {
+                    ident.groups = info.groups;
+                }
+            }
+            // the groups are then not known, and a sign-in that cannot say changes no rights
+            None if want_groups => ident.groups = oidc::GroupsClaim::Unknown,
+            None => {}
         }
     }
     // the provider's word on a second factor counts only when the operator said so (`OIDC_REQUIRE_MFA`, checked
     // above): otherwise an account's own authenticator is always asked, and linking waits for it
     let (user, mapped) = map_identity(state, cfg, &ident, flow.invite.as_deref(), !cfg.require_mfa_claim).await?;
     let pending = (mapped == Mapped::LinkPending).then(|| (ident.issuer.clone(), ident.subject.clone(), ident.email.as_deref().map(models_user::normalize_email).unwrap_or_default()));
-    Ok((user, mapped, pending))
+    Ok((user, mapped, pending, ident.groups))
 }
 
 /// `EUNOMIA_ADMIN_EMAILS` lists at least one address.
@@ -591,13 +613,14 @@ async fn map_identity(state: &AppState, cfg: &OidcConfig, id: &Identity, invite:
 
         // no link: the host's ordinary signup rules, exactly as without invitations
         let has_users = crate::capsules::first_user(db).await?.is_some();
+        let policy = crate::signup::policy(db).await?;
         let allowed = signup_decision(
             has_users,
             id.email_verified,
             authz::operator_email_listed(&email),
             operators_configured(),
-            &std::env::var("SIGNUP").unwrap_or_default(),
-            &std::env::var("SIGNUP_ALLOWLIST").unwrap_or_default(),
+            policy.mode.as_str(),
+            &policy.allowlist_csv(),
             &email,
         );
         if !allowed {
@@ -860,13 +883,14 @@ async fn link(
                     .map_err(|f| AppError::coded(ErrorCode::InvitationNotFound, format!("The invitation can't be used: {}.", f.detail())))?,
             ),
             None => {
+                let policy = crate::signup::policy(&state.control).await?;
                 let allowed = signup_decision(
                     true,
                     true,
                     authz::operator_email_listed(&p.email),
                     operators_configured(),
-                    &std::env::var("SIGNUP").unwrap_or_default(),
-                    &std::env::var("SIGNUP_ALLOWLIST").unwrap_or_default(),
+                    policy.mode.as_str(),
+                    &policy.allowlist_csv(),
                     &p.email,
                 );
                 if !allowed {

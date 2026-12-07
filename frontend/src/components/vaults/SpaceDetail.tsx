@@ -5,7 +5,7 @@ import LoadingSkeleton from "@/components/ui/LoadingSkeleton";
 // and sharing it with another Cupel (both folded away), then "Hand over this space" and "Leave or delete" (copy, leave,
 // delete) at the very bottom.
 import { useEffect, useRef, useState } from "react";
-import { CopyIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
+import { CopyIcon, DownloadSimpleIcon, PencilSimpleIcon, SignOutIcon, TrashIcon, UserPlusIcon } from "@phosphor-icons/react/ssr";
 import ErrorLine, { failure, type Failure } from "@/components/ErrorLine";
 import Select from "@/components/Select";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -13,9 +13,15 @@ import SyncMark from "@/components/bits/SyncMark";
 import Tooltip from "@/components/bits/Tooltip";
 import TransferOwnershipPanel from "@/components/live/TransferOwnershipPanel";
 import PeerSharing from "@/components/PeerSharing";
+import DreamSection from "./DreamSection";
+import HealthSection from "./HealthSection";
 import OntologySection from "./OntologySection";
+import SavedAnswers from "./SavedAnswers";
+import { downloadSpaceMarkdown } from "@/lib/api";
 import type { Vault, VaultRole } from "@/lib/types";
+import { useMe } from "@/lib/queries/auth";
 import {
+  useAddMemberDirectly,
   useCloneVault,
   useDeleteVault,
   useInviteMember,
@@ -24,6 +30,7 @@ import {
   useRenameVault,
   usePendingInvites,
   useSetMemberRole,
+  useSetSkillsAsResources,
   useVaultCounts,
   useVaultMembers,
 } from "@/lib/queries/vaults";
@@ -40,6 +47,17 @@ function inviteProblem(e: unknown): string {
   return "Could not send that invite. Check the address and try again.";
 }
 
+/** Adding someone straight in that failed, in plain words with what to do next. */
+function addProblem(e: unknown): string {
+  const text = e instanceof Error ? e.message : "";
+  if (/no user with email/i.test(text)) return "No one with this email has an account here yet. Ask them to sign up first, then add them.";
+  if (/is suspended/i.test(text)) return "That account is suspended, so it can't be added.";
+  if (/is already a member/i.test(text)) return "They're already in this space.";
+  if (/pending invite/i.test(text)) return "They already have an invitation waiting. Revoke it under Pending, then add them.";
+  if (/only an owner|can't add themselves|not an owner/i.test(text)) return "You can't add that person here. An admin can add members, but not owners and not themselves.";
+  return "Could not add them. Check the address and try again.";
+}
+
 /** A destructive action that stays quiet at rest and turns red on hover or focus; its confirm says the rest. */
 // `!` because the .btn styles sit outside Tailwind's layers.
 const RED_ON_HOVER = "hover:text-[var(--critical)]! focus-visible:text-[var(--critical)]!";
@@ -50,6 +68,44 @@ const ROLE_OPTIONS = [
   { value: "member", label: "Member" },
   { value: "owner", label: "Owner" },
 ];
+
+/** An owner's switch: whether connected AI apps may load the skills this space's owners saved. */
+function SkillsAsResourcesSwitch({ vault }: { vault: Vault }) {
+  const setSkills = useSetSkillsAsResources();
+  const [error, setError] = useState<Failure | null>(null);
+  const on = vault.skills_as_resources === true;
+  async function toggle(next: boolean) {
+    setError(null);
+    try {
+      await setSkills.mutateAsync({ id: vault.id, on: next });
+    } catch (e) {
+      setError(failure(e, "Could not change that. Try again."));
+    }
+  }
+  return (
+    <section className="px-5 sm:px-6 py-5 flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)" }} aria-label="Skills for AI apps">
+      <label htmlFor={`skills-as-resources-${vault.id}`} className="flex items-start gap-3 max-w-[68ch] cursor-pointer">
+        <input
+          id={`skills-as-resources-${vault.id}`}
+          type="checkbox"
+          role="switch"
+          className="mt-1"
+          style={{ accentColor: "var(--accent)" }}
+          checked={on}
+          disabled={setSkills.isPending}
+          onChange={(e) => toggle(e.target.checked)}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-body font-medium">Share skills with connected AI apps</span>
+          <span className="text-detail" style={{ color: "var(--ink-dim)" }}>
+            Allows connected AI apps to load skills that this space&apos;s owners saved.
+          </span>
+        </span>
+      </label>
+      {error && <ErrorLine error={error} />}
+    </section>
+  );
+}
 
 export default function SpaceDetail({
   vault,
@@ -68,6 +124,8 @@ export default function SpaceDetail({
   const pending = pendingQuery.data ?? [];
   const counts = useVaultCounts(vault.id).data;
   const inviteMember = useInviteMember();
+  const addMember = useAddMemberDirectly();
+  const isAdmin = Boolean(useMe().data?.is_admin);
   const removeMember = useRemoveMember();
   const changeRole = useSetMemberRole();
   const deleteVault = useDeleteVault();
@@ -92,6 +150,9 @@ export default function SpaceDetail({
   const [cloneBusy, setCloneBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [cloned, setCloned] = useState(false);
+  const [exportAsking, setExportAsking] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!cloned) return;
@@ -126,6 +187,26 @@ export default function SpaceDetail({
       setTouched(false);
     } catch (e) {
       setInviteError(inviteProblem(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Owners and organisation admins only (the server checks): the person is a member at once, with nothing to accept. */
+  async function addDirectly() {
+    setTouched(true);
+    if (!trimmed || !EMAIL_RE.test(trimmed)) return;
+    setBusy(true);
+    setInviteError(null);
+    setSent(null);
+    try {
+      // an admin who isn't an owner of the space can only add members
+      await addMember.mutateAsync({ id: vault.id, email: trimmed, role: isOwner ? role : "member" });
+      setSent(`Added. ${trimmed} is in this space now and can see it straight away.`);
+      setEmail("");
+      setTouched(false);
+    } catch (e) {
+      setInviteError(addProblem(e));
     } finally {
       setBusy(false);
     }
@@ -169,6 +250,19 @@ export default function SpaceDetail({
     }
   }
 
+  async function doExport() {
+    setExportBusy(true);
+    setExportError(null);
+    try {
+      await downloadSpaceMarkdown(vault.id);
+      setExportAsking(false);
+    } catch (e) {
+      setExportError(failure(e, "Could not make the download. Try again.").message);
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
   async function revoke(email: string) {
     setRevoking(email);
     setRevokeError(null);
@@ -191,7 +285,7 @@ export default function SpaceDetail({
       : (sent ??
         (role === "owner"
           ? "Owners can invite and remove people, rename the space and delete it."
-          : "Members can read and add memories. Nothing is shared until they accept."));
+          : "Members can read and add memories. Nothing is shared until they accept. \"Add directly\" skips the invitation."));
 
   return (
     <article className="ledger flex flex-col min-w-0" aria-label={`${vault.name} details`}>
@@ -379,6 +473,18 @@ export default function SpaceDetail({
                   {busy || sent ? <SyncMark status={busy ? "running" : "done"} /> : <UserPlusIcon {...ICON} />}
                   {busy ? "Sending…" : "Send invite"}
                 </button>
+                <Tooltip label="Skip the invitation: they're in this space straight away">
+                  <button
+                    type="button"
+                    disabled={busy || !trimmed}
+                    onClick={addDirectly}
+                    aria-label="Add someone directly"
+                    data-testid="add-directly"
+                    className="btn btn-ghost shrink-0"
+                  >
+                    Add directly
+                  </button>
+                </Tooltip>
               </div>
               <p
                 id={`invite-help-${vault.id}`}
@@ -390,11 +496,64 @@ export default function SpaceDetail({
               </p>
             </form>
           )}
+          {!isOwner && isAdmin && (
+            <form
+              className="flex flex-col gap-1.5 pt-2"
+              data-testid="admin-add-directly"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addDirectly();
+              }}
+              noValidate
+            >
+              <label htmlFor={`direct-${vault.id}`} className="text-[14px] font-medium">
+                Add someone directly
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id={`direct-${vault.id}`}
+                  type="email"
+                  className="field h-10 px-3 text-[14px] flex-1 min-w-[200px]"
+                  placeholder="person@example.com"
+                  value={email}
+                  aria-invalid={!!problem || undefined}
+                  aria-describedby={`direct-help-${vault.id}`}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setSent(null);
+                    setInviteError(null);
+                  }}
+                  onBlur={() => setTouched(true)}
+                  style={problem ? { borderColor: "var(--critical)" } : undefined}
+                />
+                <button type="submit" disabled={busy || !trimmed} className="btn shrink-0">
+                  {busy || sent ? <SyncMark status={busy ? "running" : "done"} /> : <UserPlusIcon {...ICON} />}
+                  {busy ? "Adding…" : "Add directly"}
+                </button>
+              </div>
+              <p
+                id={`direct-help-${vault.id}`}
+                role={inviteError ? "alert" : sent ? "status" : undefined}
+                className="text-[13px]"
+                style={{ color: problem ? "var(--critical)" : "var(--ink-dim)" }}
+              >
+                {problem ?? sent ?? "As an admin you can add people as members, with no invitation to accept. Only an owner of the space can make someone an owner."}
+              </p>
+            </form>
+          )}
           {membersQuery.isError && <ErrorLine error={failure(membersQuery.error, "Could not load the people in this space.")} />}
         </DetailSection>
       )}
 
       <OntologySection vault={vault} />
+
+      <HealthSection vault={vault} />
+
+      <DreamSection vault={vault} />
+
+      <SavedAnswers vaultId={vault.id} vaultName={vault.name} />
+
+      {isOwner && <SkillsAsResourcesSwitch vault={vault} />}
 
       <PeerSharing vault={vault} />
 
@@ -459,6 +618,26 @@ export default function SpaceDetail({
                 }
               />
             ))}
+
+          {isOwner && (
+            <OptionRow
+              title="Download as markdown"
+              body="Every person and topic in this space as a plain file, in a zip."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportError(null);
+                    setExportAsking(true);
+                  }}
+                  className="btn btn-ghost btn-sm"
+                >
+                  <DownloadSimpleIcon {...ICON} />
+                  Download
+                </button>
+              }
+            />
+          )}
 
           {canLeave && (
             <OptionRow
@@ -538,6 +717,17 @@ export default function SpaceDetail({
             you again.
           </p>
         )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={exportAsking}
+        title={`Download ${vault.name} as markdown?`}
+        confirmLabel="Download"
+        busy={exportBusy}
+        error={exportError}
+        onCancel={() => setExportAsking(false)}
+        onConfirm={doExport}
+      >
+        <p>The download is plain files. Anyone you give them to can read everything in this space.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={removing !== null}

@@ -133,6 +133,12 @@ pub const ALL: &[&ControlStmt] = &[
     &INSTANCE_SECURITY_GET,
     &INSTANCE_SECURITY_SET,
     &USER_SUSPENDED,
+    &USER_ADMIN_STATE,
+    &USER_ADMIN_GROUP_GRANT,
+    &USER_ADMIN_GROUP_REVOKE,
+    &USER_ADMIN_GROUP_DROP_LAYER,
+    &INSTANCE_SIGNUP_GET,
+    &INSTANCE_SIGNUP_SET,
 ];
 
 /// `$via` is how the browser signed in (`password` or `oidc`); `$mfa` marks a session that passed a second factor.
@@ -644,7 +650,7 @@ pub const ADMIN_AUDIT_PAGE: ControlStmt = ControlStmt::new(
 /// Every account in an org, oldest first.
 pub const ADMIN_PEOPLE: ControlStmt = ControlStmt::new(
     "control.admin_people",
-    "SELECT id, email, email_lc, created_at, admin, suspended_at, mfa_secret_enc != NONE AS mfa, password_hash != NONE AS has_password, legal_hold_at \
+    "SELECT id, email, email_lc, created_at, admin, admin_source, suspended_at, mfa_secret_enc != NONE AS mfa, password_hash != NONE AS has_password, legal_hold_at \
      FROM user WHERE id IN (SELECT VALUE user FROM membership WHERE org = $org) ORDER BY created_at, id",
 );
 
@@ -669,9 +675,41 @@ pub const USER_EMAIL_LC: ControlStmt = ControlStmt::new("control.user_email_lc",
 /// Whether an admin granted this account admin rights in the app (`authz::is_admin`).
 pub const USER_ADMIN_FLAG: ControlStmt = ControlStmt::new("control.user_admin_flag", "SELECT admin FROM user WHERE id = $id LIMIT 1");
 
-/// Grants (`true`) or takes back (`NONE`) admin rights granted in the app.
+/// Sets how an account is an admin by flag: `$admin` is `true` or `NONE`, `$source` is `hand`, `group`, `both` or `NONE`
+/// (Settings > People, and the group sync's guarded statements below).
 pub const USER_SET_ADMIN: ControlStmt =
-    ControlStmt::new("control.user_set_admin", "UPDATE user SET admin = $admin WHERE id = $id RETURN id");
+    ControlStmt::new("control.user_set_admin", "UPDATE user SET admin = $admin, admin_source = $source WHERE id = $id RETURN id");
+
+/// What the OIDC group sync needs to know about an account: the admin flag and how it was granted, whether it is
+/// suspended, and its normalized address (an operator's flag is not the sync's to touch).
+pub const USER_ADMIN_STATE: ControlStmt =
+    ControlStmt::new("control.user_admin_state", "SELECT admin, admin_source, suspended_at, email_lc FROM user WHERE id = $id LIMIT 1");
+
+/// The group sync grants admin: only if the account is still as it was read (`$admin`, `$from`), so two sign-ins at
+/// once, or a hand change in between, never overwrite each other. Returns the row when it applied.
+pub const USER_ADMIN_GROUP_GRANT: ControlStmt = ControlStmt::new(
+    "control.user_admin_group_grant",
+    "UPDATE user SET admin = true, admin_source = $to WHERE id = $id AND suspended_at IS NONE AND admin = $admin AND admin_source = $from RETURN id",
+);
+
+/// The group sync takes back a group-granted flag, in one transaction with the check that another admin remains
+/// in the organisation (not suspended: the first account, a listed operator, or a flagged admin). Throws
+/// `last_admin` when there is none. Slot 3 holds the row when it applied (the flag was still `group`).
+pub const USER_ADMIN_GROUP_REVOKE: ControlStmt = ControlStmt::at(
+    "control.user_admin_group_revoke",
+    "BEGIN TRANSACTION; \
+     LET $others = (SELECT VALUE id FROM user WHERE id != $id AND suspended_at IS NONE \
+        AND id IN (SELECT VALUE user FROM membership WHERE org = $org) \
+        AND (admin = true OR id = $creator OR (email_lc IS NOT NONE AND email_lc IN $operators))); \
+     IF array::len($others) = 0 { THROW 'last_admin' }; \
+     UPDATE user SET admin = NONE, admin_source = NONE WHERE id = $id AND admin_source = 'group' RETURN id; \
+     COMMIT TRANSACTION;",
+    3,
+);
+
+/// A hand grant stays when the group layer goes: `both` becomes `hand`. Returns the row when it applied.
+pub const USER_ADMIN_GROUP_DROP_LAYER: ControlStmt =
+    ControlStmt::new("control.user_admin_group_drop_layer", "UPDATE user SET admin_source = 'hand' WHERE id = $id AND admin_source = 'both' RETURN id");
 
 /// When an account was suspended (`NONE` while active; no row for a record that is not an account).
 pub const USER_SUSPENDED: ControlStmt = ControlStmt::new("control.user_suspended", "SELECT VALUE suspended_at FROM user WHERE id = $id LIMIT 1");
@@ -877,4 +915,19 @@ pub const INSTANCE_SECURITY_GET: ControlStmt = ControlStmt::new(
 pub const INSTANCE_SECURITY_SET: ControlStmt = ControlStmt::new(
     "control.instance_security_set",
     "UPSERT instance_setting:security SET require_mfa = $require_mfa, updated_at = time::now(), updated_by = $by RETURN NONE",
+);
+
+pub const INSTANCE_SIGNUP_GET: ControlStmt = ControlStmt::new(
+    "control.instance_signup_get",
+    "SELECT signup_mode, signup_allowlist, hide_password_form, updated_at, updated_by.email AS updated_by FROM ONLY instance_setting:signup",
+);
+
+/// Only the fields an admin sent are written (`NONE` keeps what is stored); `$allowlist` replaces the whole list.
+pub const INSTANCE_SIGNUP_SET: ControlStmt = ControlStmt::new(
+    "control.instance_signup_set",
+    "UPSERT instance_setting:signup SET
+        signup_mode = IF $mode != NONE THEN $mode ELSE signup_mode END,
+        signup_allowlist = IF $allowlist != NONE THEN $allowlist ELSE signup_allowlist END,
+        hide_password_form = IF $hide != NONE THEN $hide ELSE hide_password_form END,
+        updated_at = time::now(), updated_by = $by RETURN NONE",
 );

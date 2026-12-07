@@ -77,7 +77,18 @@ pub const ACCESSIBLE_IDS: Stmt =
 /// Active memberships, including the ownership and vault age used to choose a Personal default.
 pub const MY_MEMBERSHIPS: Stmt = Stmt::new(
     "vaults.my_memberships",
-    r#"SELECT vault, role, vault.kind AS kind, vault.name AS name, vault.created_at AS vault_created_at, created_at FROM vault_member WHERE user = $user AND status = "active" ORDER BY created_at"#,
+    r#"SELECT vault, role, vault.kind AS kind, vault.name AS name, vault.created_at AS vault_created_at, vault.skills_as_resources AS skills_as_resources, created_at FROM vault_member WHERE user = $user AND status = "active" ORDER BY created_at"#,
+);
+
+/// Whether a space lets connected AI apps load its owners' skills (0051; NONE: off).
+pub const SKILLS_AS_RESOURCES: Stmt = Stmt::new("vaults.skills_as_resources", "SELECT VALUE skills_as_resources FROM $vault");
+
+pub const SET_SKILLS_AS_RESOURCES: Stmt = Stmt::new("vaults.set_skills_as_resources", "UPDATE $vault SET skills_as_resources = $on RETURN NONE");
+
+/// The users who are active owners of `$vault`.
+pub const ACTIVE_OWNERS: Stmt = Stmt::new(
+    "vaults.active_owners",
+    r#"SELECT VALUE user FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active""#,
 );
 
 pub const RENAME: Stmt = Stmt::new("vaults.rename", "UPDATE $id SET name = $name RETURN AFTER");
@@ -86,6 +97,30 @@ pub const DELETE_VAULT: Stmt = Stmt::new(
     "vaults.delete_vault",
     "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
 );
+
+/// [`DELETE_VAULT`] on a database with `entity_heat` (tenant 0049): every heat row of the space goes in the same transaction.
+pub const DELETE_VAULT_HEAT: Stmt = Stmt::new(
+    "vaults.delete_vault_heat",
+    "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE entity_heat WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
+);
+
+/// [`DELETE_VAULT_HEAT`] on a database with `saved_answer` (tenant 0050): the space's saved answers go in the same transaction.
+pub const DELETE_VAULT_ANSWERS: Stmt = Stmt::new(
+    "vaults.delete_vault_answers",
+    "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE entity_heat WHERE vault = $vault; DELETE saved_answer WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
+);
+
+/// The statement that deletes a space on a database at tenant schema `version`: each newer table a space
+/// owns rows in adds its cleanup to the same transaction (a database without the table has none to clean).
+pub fn delete_vault_for(version: i64) -> &'static Stmt {
+    if version >= crate::answers::SCHEMA_VERSION {
+        &DELETE_VAULT_ANSWERS
+    } else if version >= crate::heat::SCHEMA_VERSION {
+        &DELETE_VAULT_HEAT
+    } else {
+        &DELETE_VAULT
+    }
+}
 
 pub const INVITE: Stmt = Stmt::new(
     "vaults.invite",
@@ -134,6 +169,18 @@ pub const REMOVE_MEMBER: Stmt = Stmt::new(
             COMMIT TRANSACTION;"#,
 );
 
+/// [`REMOVE_MEMBER`] on a database with `entity_heat` (tenant 0049): the removed person's heat rows for
+/// the space (`$user`) go in the same transaction.
+pub const REMOVE_MEMBER_HEAT: Stmt = Stmt::new(
+    "vaults.remove_member_heat",
+    r#"BEGIN TRANSACTION;
+            LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
+            IF $is_owner AND array::len($owners) <= 1 { THROW "last_owner" };
+            DELETE entity_heat WHERE user = $user AND vault = $vault;
+            DELETE $id;
+            COMMIT TRANSACTION;"#,
+);
+
 pub const SET_ROLE: Stmt = Stmt::new(
     "vaults.set_role",
     r#"BEGIN TRANSACTION;
@@ -157,6 +204,18 @@ pub const LEAVE: Stmt = Stmt::new(
             LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
             LET $others = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND user != $user);
             IF $is_owner AND array::len($owners) <= 1 AND array::len($others) > 0 { THROW "last_owner" };
+            DELETE $id;
+            COMMIT TRANSACTION;"#,
+);
+
+/// [`LEAVE`] on a database with `entity_heat` (tenant 0049): the person's heat rows for the space go in the same transaction.
+pub const LEAVE_HEAT: Stmt = Stmt::new(
+    "vaults.leave_heat",
+    r#"BEGIN TRANSACTION;
+            LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
+            LET $others = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND user != $user);
+            IF $is_owner AND array::len($owners) <= 1 AND array::len($others) > 0 { THROW "last_owner" };
+            DELETE entity_heat WHERE user = $user AND vault = $vault;
             DELETE $id;
             COMMIT TRANSACTION;"#,
 );
@@ -210,8 +269,47 @@ pub const SHARED_COUNTS: Stmt = Stmt::new(
     r#"SELECT user, count() AS spaces FROM vault_member WHERE status = "active" AND vault.kind = "org" GROUP BY user"#,
 );
 
+/// The kind of a space, for the checks a direct add makes: a shared space is `org`, a personal one `personal`.
+/// A copy still being built (`status = "copying"`) is not a space yet.
+pub const VAULT_KIND: Stmt = Stmt::new("vaults.vault_kind", r#"SELECT id, kind FROM vault WHERE id = $vault AND status != "copying""#);
+
+/// An owner or an admin adds an existing account as an active member: no invitation to accept.
+pub const ADD_ACTIVE: Stmt = Stmt::new(
+    "vaults.add_active",
+    r#"CREATE vault_member SET vault = $vault, user = $user, role = $role, status = "active" RETURN AFTER"#,
+);
+
+/// Every shared space of this organisation (never a personal one, never a copy still being built).
+pub const SHARED_SPACE_IDS: Stmt = Stmt::new("vaults.shared_space_ids", r#"SELECT VALUE id FROM vault WHERE kind = "org" AND status != "copying""#);
+
+/// Every membership one person holds, any status, with how it came about.
+pub const MEMBERSHIPS_OF: Stmt = Stmt::new("vaults.memberships_of", "SELECT id, vault, role, status, source FROM vault_member WHERE user = $user");
+
+/// A membership the person's provider groups give (`OIDC_SPACE_GROUPS`): active, member, marked `group`.
+pub const ADD_FROM_GROUP: Stmt = Stmt::new(
+    "vaults.add_from_group",
+    r#"CREATE vault_member SET vault = $vault, user = $user, role = "member", status = "active", source = "group" RETURN AFTER"#,
+);
+
+/// Takes a group-given membership away. Guarded on the row still being exactly that, so a membership
+/// that has since been made by hand (promoted to owner, the mark cleared) is never removed here.
+pub const REMOVE_FROM_GROUP: Stmt = Stmt::new(
+    "vaults.remove_from_group",
+    r#"DELETE $id WHERE source = "group" AND role = "member" AND status = "active" RETURN BEFORE"#,
+);
+
+/// A hand change makes a membership the person's own: the mark that lets a group rule remove it goes.
+pub const CLEAR_SOURCE: Stmt = Stmt::new("vaults.clear_source", "UPDATE $id SET source = NONE RETURN NONE");
+
 pub const ALL: &[&Stmt] = &[
     &SHARED_COUNTS,
+    &VAULT_KIND,
+    &ADD_ACTIVE,
+    &SHARED_SPACE_IDS,
+    &MEMBERSHIPS_OF,
+    &ADD_FROM_GROUP,
+    &REMOVE_FROM_GROUP,
+    &CLEAR_SOURCE,
     &CREATE_PERSONAL,
     &CREATE_VAULT,
     &STAGE_COPY,
@@ -223,8 +321,13 @@ pub const ALL: &[&Stmt] = &[
     &MEMBERSHIP_ANY,
     &ACCESSIBLE_IDS,
     &MY_MEMBERSHIPS,
+    &SKILLS_AS_RESOURCES,
+    &SET_SKILLS_AS_RESOURCES,
+    &ACTIVE_OWNERS,
     &RENAME,
     &DELETE_VAULT,
+    &DELETE_VAULT_HEAT,
+    &DELETE_VAULT_ANSWERS,
     &INVITE,
     &LIST_MEMBERS,
     &LIST_INVITATIONS,
@@ -233,9 +336,11 @@ pub const ALL: &[&Stmt] = &[
     &ACCEPT_INVITATION,
     &DELETE_RECORD,
     &REMOVE_MEMBER,
+    &REMOVE_MEMBER_HEAT,
     &SET_ROLE,
     &TRANSFER_OWNERSHIP,
     &LEAVE,
+    &LEAVE_HEAT,
     &OBSERVATION_OF,
     &APPEND_OBSERVATION,
     &SAME_MEMORY,

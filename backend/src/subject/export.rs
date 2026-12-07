@@ -335,6 +335,20 @@ async fn workspace_part(state: &OrgState, subject: &RecordId, zip: &mut Zip, cat
     let readable: HashSet<String> = readable_ids.iter().map(|v| v.to_string()).collect();
     red.unreadable_spaces += spaces.iter().filter(|m| m.get("status").and_then(Value::as_str) != Some("active")).count();
 
+    // how much the person uses each entity (#275): theirs alone, in the spaces they can still read
+    let heat: Vec<Value> = if crate::heat::enabled(db) {
+        crate::store::heat::EXPORT.on(db).bind(("u", subject.clone())).bind(("readable", readable_ids.clone())).await?.take(0)?
+    } else {
+        Vec::new()
+    };
+
+    // the answers they saved (#274), in the spaces they can still read
+    let answers: Vec<Value> = if crate::answers::enabled(db) {
+        crate::store::answers::EXPORT.on(db).bind(("u", subject.clone())).bind(("readable", readable_ids.clone())).await?.take(0)?
+    } else {
+        Vec::new()
+    };
+
     let mut res = q::AUTHORED.on(db).bind(("u", subject.clone())).bind(("readable", readable_ids.clone())).await?;
     let mut entities = Vec::new();
     for i in 0..7 {
@@ -368,6 +382,8 @@ async fn workspace_part(state: &OrgState, subject: &RecordId, zip: &mut Zip, cat
     put(zip, categories, ws, "entities", &format!("{dir}/entities.json"), entities.len(), json!(entities))?;
     put(zip, categories, ws, "memories", &format!("{dir}/memories.json"), memories.len(), json!(memories))?;
     put(zip, categories, ws, "relations", &format!("{dir}/relations.json"), relations.len(), json!(relations))?;
+    put(zip, categories, ws, "entity_heat", &format!("{dir}/entity_heat.json"), heat.len(), json!(heat))?;
+    put(zip, categories, ws, "saved_answers", &format!("{dir}/saved_answers.json"), answers.len(), json!(answers))?;
     put(zip, categories, ws, "skills", &format!("{dir}/skills.json"), skills.len(), json!(skills))?;
     put(zip, categories, ws, "synced_records", &format!("{dir}/synced_records.json"), records.len(), json!(records))?;
     put(zip, categories, ws, "chat", &format!("{dir}/chat.json"), messages.len(), json!({ "threads": threads, "messages": messages }))?;
@@ -375,6 +391,8 @@ async fn workspace_part(state: &OrgState, subject: &RecordId, zip: &mut Zip, cat
     put(zip, categories, ws, "sources", &format!("{dir}/sources.json"), sources.len(), json!(sources))?;
     put(zip, categories, ws, "recordings", &format!("{dir}/recordings.json"), recordings.len(), json!(recordings))?;
     put(zip, categories, ws, "extensions", &format!("{dir}/extensions.json"), extensions.len(), json!(extensions))?;
+    let dreams = crate::dream::export(db, subject).await?;
+    put(zip, categories, ws, "dream_runs", &format!("{dir}/dream_runs.json"), dreams.len(), json!(dreams))?;
     let reviews = access_reviews_about(db, subject).await?;
     put(zip, categories, ws, "access_reviews", &format!("{dir}/access_reviews.json"), reviews.len(), json!(reviews))?;
 
@@ -562,6 +580,8 @@ async fn build_organisation(app: &AppState, state: &OrgState, subject: &RecordId
     put(&mut zip, &mut categories, ws, "api_tokens", "api_tokens.json", tokens.len(), json!(tokens))?;
     put(&mut zip, &mut categories, ws, "connected_apps", "connected_apps.json", apps.len(), json!(apps))?;
     put(&mut zip, &mut categories, ws, "audit_events", "audit_events.json", audit.len(), json!(audit))?;
+    let dreams = crate::dream::export(db, subject).await?;
+    put(&mut zip, &mut categories, ws, "dream_runs", "dream_runs.json", dreams.len(), json!(dreams))?;
     let reviews = access_reviews_about(db, subject).await?;
     put(&mut zip, &mut categories, ws, "access_reviews", "access_reviews.json", reviews.len(), json!(reviews))?;
     let mut red = Redactions::default();

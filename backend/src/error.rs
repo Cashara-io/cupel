@@ -61,6 +61,7 @@ pub enum ErrorCode {
     VaultForbidden,
     VaultNameTaken,
     EntityNotFound,
+    AnswerNotFound,
     MemoryNotFound,
     ChatThreadNotFound,
     ConnectorNotFound,
@@ -75,6 +76,8 @@ pub enum ErrorCode {
     DocumentTooLarge,
     DocumentUnsupportedType,
     DocumentStorageUnavailable,
+    /// The server could not write a file it was building (disk full): export.
+    ExportStorageFull,
     ChangesResync,
     SecretUnavailable,
     SecretRequestClosed,
@@ -149,6 +152,7 @@ impl ErrorCode {
         ErrorCode::VaultForbidden,
         ErrorCode::VaultNameTaken,
         ErrorCode::EntityNotFound,
+        ErrorCode::AnswerNotFound,
         ErrorCode::MemoryNotFound,
         ErrorCode::ChatThreadNotFound,
         ErrorCode::ConnectorNotFound,
@@ -163,6 +167,7 @@ impl ErrorCode {
         ErrorCode::DocumentTooLarge,
         ErrorCode::DocumentUnsupportedType,
         ErrorCode::DocumentStorageUnavailable,
+        ErrorCode::ExportStorageFull,
         ErrorCode::ChangesResync,
         ErrorCode::SecretUnavailable,
         ErrorCode::SecretRequestClosed,
@@ -237,6 +242,7 @@ impl ErrorCode {
             ErrorCode::VaultForbidden => "vault.forbidden",
             ErrorCode::VaultNameTaken => "vault.name_taken",
             ErrorCode::EntityNotFound => "entity.not_found",
+            ErrorCode::AnswerNotFound => "answer.not_found",
             ErrorCode::MemoryNotFound => "memory.not_found",
             ErrorCode::ChatThreadNotFound => "chat.thread_not_found",
             ErrorCode::ConnectorNotFound => "connector.not_found",
@@ -251,6 +257,7 @@ impl ErrorCode {
             ErrorCode::DocumentTooLarge => "document.too_large",
             ErrorCode::DocumentUnsupportedType => "document.unsupported_type",
             ErrorCode::DocumentStorageUnavailable => "document.storage_unavailable",
+            ErrorCode::ExportStorageFull => "export.storage_full",
             ErrorCode::ChangesResync => "changes.resync",
             ErrorCode::SecretUnavailable => "secret.unavailable",
             ErrorCode::SecretRequestClosed => "secret.request_closed",
@@ -296,6 +303,7 @@ impl ErrorCode {
             ErrorCode::RateLimited | ErrorCode::ExtensionBufferFull => StatusCode::TOO_MANY_REQUESTS,
             ErrorCode::TenantSchemaBehind | ErrorCode::DocumentStorageUnavailable | ErrorCode::SecretUnavailable | ErrorCode::EmailUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::DocumentTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::ExportStorageFull => StatusCode::INSUFFICIENT_STORAGE,
             ErrorCode::DocumentUnsupportedType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             ErrorCode::ChangesResync | ErrorCode::InvitationExpired | ErrorCode::AuthResetExpired => StatusCode::GONE,
             ErrorCode::InvitationNotFound => StatusCode::NOT_FOUND,
@@ -311,6 +319,7 @@ impl ErrorCode {
             ErrorCode::AuthNotFound
             | ErrorCode::VaultNotFound
             | ErrorCode::EntityNotFound
+            | ErrorCode::AnswerNotFound
             | ErrorCode::MemoryNotFound
             | ErrorCode::ChatThreadNotFound
             | ErrorCode::ConnectorNotFound
@@ -511,11 +520,11 @@ mod tests {
                 | ErrorCode::OperatorAtCapacity | ErrorCode::OperatorReferenceReused | ErrorCode::OperatorSeatsInUse | ErrorCode::OperatorOwnerClaimed | ErrorCode::OperatorOwnerClaimPending
                 | ErrorCode::AuthResetInvalid | ErrorCode::AuthResetExpired | ErrorCode::EmailUnavailable
                 | ErrorCode::TenantDenied | ErrorCode::TenantNotFound | ErrorCode::TenantSchemaBehind
-                | ErrorCode::TenantProvisioningDisabled | ErrorCode::VaultNotFound | ErrorCode::VaultForbidden | ErrorCode::VaultNameTaken | ErrorCode::EntityNotFound
+                | ErrorCode::TenantProvisioningDisabled | ErrorCode::VaultNotFound | ErrorCode::VaultForbidden | ErrorCode::VaultNameTaken | ErrorCode::EntityNotFound | ErrorCode::AnswerNotFound
                 | ErrorCode::MemoryNotFound | ErrorCode::ChatThreadNotFound | ErrorCode::ConnectorNotFound
                 | ErrorCode::ConnectorNotConnected | ErrorCode::SourceNotFound | ErrorCode::ExtensionNotFound | ErrorCode::ExtensionDisabled | ErrorCode::ExtensionBufferFull | ErrorCode::ToolNotFound
                 | ErrorCode::ResourceNotFound | ErrorCode::DocumentNotFound | ErrorCode::DocumentTooLarge
-                | ErrorCode::DocumentUnsupportedType | ErrorCode::DocumentStorageUnavailable | ErrorCode::SecretUnavailable | ErrorCode::SecretRequestClosed | ErrorCode::SecretHostDenied
+                | ErrorCode::DocumentUnsupportedType | ErrorCode::DocumentStorageUnavailable | ErrorCode::ExportStorageFull | ErrorCode::SecretUnavailable | ErrorCode::SecretRequestClosed | ErrorCode::SecretHostDenied
                 | ErrorCode::SecretOutboundBlocked | ErrorCode::SecretOutboundFailed | ErrorCode::ChangesResync | ErrorCode::ValidationInvalid | ErrorCode::OntologyRejected | ErrorCode::OntologyStaleRevision | ErrorCode::DbConflict
                 | ErrorCode::AccessReviewNotFound | ErrorCode::AccessReviewOpen | ErrorCode::AccessReviewCompleted | ErrorCode::AccessReviewSelf | ErrorCode::AccessReviewIncomplete
                 | ErrorCode::DbDuplicate | ErrorCode::SubjectLegalHold | ErrorCode::SubjectLastOwner | ErrorCode::SubjectWorkspaceCloses | ErrorCode::SubjectConfirmationFailed | ErrorCode::SubjectReauthenticate

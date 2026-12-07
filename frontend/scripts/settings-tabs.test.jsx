@@ -16,7 +16,7 @@ for (const [file, names] of Object.entries({
   SessionsSection: ["SessionsSection"], MfaSection: ["MfaSection"], DiagnosticsSection: ["DiagnosticsSection"], UpdateSection: ["UpdateSection"],
   BackupsSection: ["BackupsSection"], HttpsSection: ["HttpsSection"], GeneralSection: ["ModelSection"], DataSection: ["DataSection"],
   UsageSection: ["UsageSection"], AuditSection: ["AuditSection"], PeopleSection: ["PeopleSection"], AccessReviewsSection: ["AccessReviewsSection"],
-  OrgSection: ["OrgSection"],
+  OrgSection: ["OrgSection"], RecallSection: ["RecallSection"],
 })) {
   mock.module(`../src/app/(app)/settings/${file}`, () => Object.fromEntries(names.map((n) => [n, stub])));
 }
@@ -30,7 +30,7 @@ function tabsFor(viewer) {
   return [...html.matchAll(/role="tab" id="tab-([a-z-]+)"/g)].map((m) => m[1]);
 }
 
-const ACCOUNT = ["apps", "tokens", "sessions", "security", "accessibility", "support", "data"];
+const ACCOUNT = ["apps", "tokens", "sessions", "security", "recall", "accessibility", "support", "data"];
 const ORG_TABS = ["people", "org", "reviews", "audit"];
 const SERVER = ["https", "updates", "backups", "model"];
 

@@ -1,7 +1,7 @@
 //! Kind-qualified redirects from explicit owner merges, stored in the existing aliases array.
 //! Reserve the namespace at ordinary write boundaries so extraction cannot invent a redirect.
 
-pub(super) const PREFIX: &str = "@eunomia/merged/";
+pub(crate) const PREFIX: &str = "@eunomia/merged/";
 
 pub(super) fn encode(kind: &str, name: &str) -> String {
     format!("{PREFIX}{kind}:{}", name.trim().to_lowercase())
@@ -16,7 +16,7 @@ pub(super) fn reserved(name: &str) -> bool {
     name.trim().to_lowercase().starts_with(PREFIX)
 }
 
-pub(super) fn visible(aliases: &[String]) -> Vec<String> {
+pub(crate) fn visible(aliases: &[String]) -> Vec<String> {
     aliases.iter().filter(|a| !reserved(a)).cloned().collect()
 }
 

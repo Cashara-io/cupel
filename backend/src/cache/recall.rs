@@ -79,9 +79,18 @@ const MAX_QUERY_CHARS: usize = 2_000;
 /// Each arm's deadline: past it the arm contributes nothing and the others'
 /// results are returned (see `arm`).
 const ARM_DEADLINE: Duration = Duration::from_secs(4);
+/// Kept back from a request's own deadline ([`crate::deadline`]) to rank and send what was found.
+const REPLY_RESERVE: Duration = Duration::from_millis(500);
+
+/// How long a step starting now may take: [`ARM_DEADLINE`], or what is left of the request's own
+/// deadline less [`REPLY_RESERVE`] when that is shorter.
+fn deadline() -> Duration {
+    let own = arm_deadline();
+    crate::deadline::left(REPLY_RESERVE).map_or(own, |left| own.min(left))
+}
 
 /// [`ARM_DEADLINE`], unless a test shortened it ([`test_hooks`]).
-fn deadline() -> Duration {
+fn arm_deadline() -> Duration {
     #[cfg(feature = "test-support")]
     if let Some(d) = test_hooks::deadline() {
         return d;
@@ -147,6 +156,10 @@ fn arm_label(name: &str) -> &'static str {
 pub struct Recalled {
     pub items: Vec<RecallItem>,
     pub incomplete: Vec<String>,
+    /// The spaces this recall searched (ids) and their names, for what a caller returns alongside the
+    /// facts from the same spaces.
+    pub searched: Vec<RecordId>,
+    pub space_names: HashMap<String, String>,
 }
 /// Graph arm bounds: index hits kept per (kind, name/alias), how many
 /// matched entities it follows, and the query phrases it looks names up by
@@ -626,7 +639,8 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
         let vector = embeddings::embed(db, settings, &[query.to_string()], owner).await?.into_iter().next().unwrap_or_default();
         Ok((vector.len() == embeddings::dim()).then_some(QueryVector { vector, spec }))
     };
-    match tokio::time::timeout(deadline(), fut).await {
+    let allowed = deadline();
+    match tokio::time::timeout(allowed, fut).await {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             tracing::warn!("recall: semantic arms skipped: {}", e.message);
@@ -634,7 +648,7 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
             None
         }
         Err(_) => {
-            tracing::warn!("recall: query embedding timed out after {:?}", deadline());
+            tracing::warn!("recall: query embedding timed out after {allowed:?}");
             notes.add("semantic search skipped: embedding the query timed out".into());
             None
         }
@@ -1081,7 +1095,8 @@ async fn arm<T: Default>(name: &str, optional: bool, notes: &Notes, fut: impl st
         }
         fut.await
     };
-    match tokio::time::timeout(deadline(), fut).await {
+    let allowed = deadline();
+    match tokio::time::timeout(allowed, fut).await {
         Ok(Ok(keys)) => {
             tracing::debug!(arm = name, elapsed_ms = started.elapsed().as_millis() as u64, "recall: arm done");
             Ok(keys)
@@ -1093,7 +1108,7 @@ async fn arm<T: Default>(name: &str, optional: bool, notes: &Notes, fut: impl st
         }
         Ok(Err(e)) => Err(e),
         Err(_) => {
-            tracing::warn!("recall: {name} arm timed out after {:?}", deadline());
+            tracing::warn!("recall: {name} arm timed out after {allowed:?}");
             notes.add(format!("{} timed out", arm_label(name)));
             Ok(T::default())
         }
@@ -1121,6 +1136,26 @@ pub async fn recall(
     types: Option<&[MemoryType]>,
     vault_ids: &[RecordId],
     history: bool,
+) -> AppResult<Recalled> {
+    recall_with(db, settings, owner, query, time_range, limit, max_tokens, types, vault_ids, history, true).await
+}
+
+/// [`recall`], with `personalise` (default true): rank what the caller uses higher (`crate::heat`).
+/// False, or the caller's own setting off, or an org without the heat table, applies no factor and
+/// leaves the order exactly as the match, recency and proof give it.
+#[allow(clippy::too_many_arguments)]
+pub async fn recall_with(
+    db: &OrgDb,
+    settings: &Settings,
+    owner: &RecordId,
+    query: &str,
+    time_range: Option<(&str, &str)>,
+    limit: usize,
+    max_tokens: Option<usize>,
+    types: Option<&[MemoryType]>,
+    vault_ids: &[RecordId],
+    history: bool,
+    personalise: bool,
 ) -> AppResult<Recalled> {
     let observations = types.is_some_and(|t| t.contains(&MemoryType::Observation));
     let window = validate(query, time_range, limit, max_tokens)?.map(|(since, until)| Span { since, until, observations });
@@ -1182,7 +1217,7 @@ pub async fn recall(
 
     let rrf = fuse(&arms, &coverage);
     if rrf.is_empty() {
-        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec() });
+        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() });
     }
 
     // Hydrate each candidate in the vault it came from; authorization is re-checked there.
@@ -1204,6 +1239,9 @@ pub async fn recall(
         }
     }
 
+    // an empty query with a range is a newest-first browse: no match to break ties between, so no heat
+    let personalise = personalise && !query.trim().is_empty();
+    let heat = if personalise { caller_heat(db, owner, &rs.vaults, hydrated.values().map(|(item, _)| item)).await } else { None };
     let now = Utc::now();
     let range = window.map(|w| (to_chrono(w.since), to_chrono(w.until)));
     let mut scored: Vec<(RecallItem, Option<DateTime<Utc>>)> = Vec::new();
@@ -1227,7 +1265,8 @@ pub async fn recall(
             continue;
         }
         let arms_hit = arms.iter().filter(|arm| arm.contains(key)).count();
-        let b = boost_in(arms_hit, item.occurred_at, now, range.is_some());
+        let hot = item.about.as_ref().and_then(|(id, _)| heat.as_ref()?.get(id)).copied().unwrap_or(0.0);
+        let b = boost_in(arms_hit, item.occurred_at, now, range.is_some()) * crate::heat::factor(hot);
         let vault_id = &rs.vaults[vault];
         scored.push((
             RecallItem {
@@ -1263,7 +1302,34 @@ pub async fn recall(
         Some(budget) => fit_budget(scored, budget),
         None => scored,
     };
-    Ok(Recalled { items, incomplete: notes.into_vec() })
+    Ok(Recalled { items, incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() })
+}
+
+/// The caller's decayed heat for the entities the candidates are about, in one query: the third boost
+/// factor ([`crate::heat::factor`]). `None` (no factor) when their setting is off, the org has no heat
+/// table, or the read fails: recall never fails for it.
+async fn caller_heat<'a>(db: &OrgDb, owner: &RecordId, vaults: &[RecordId], items: impl Iterator<Item = &'a Hydrated>) -> Option<HashMap<String, f64>> {
+    if !crate::heat::enabled(db) {
+        return None;
+    }
+    let mut entities: Vec<RecordId> = Vec::new();
+    for (id, _) in items.filter_map(|i| i.about.as_ref()) {
+        if let Ok(rid) = crate::rid::parse(id)
+            && !entities.contains(&rid)
+        {
+            entities.push(rid);
+        }
+    }
+    if entities.is_empty() {
+        return None;
+    }
+    match crate::heat::load(db, owner, vaults, &entities).await {
+        Ok(heat) => heat,
+        Err(e) => {
+            tracing::warn!(error = %e.message, "recall: reading heat failed; ranking without it");
+            None
+        }
+    }
 }
 
 /// The synced-record arms (semantic and keyword), run once over every vault of a recall rather than

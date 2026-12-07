@@ -5,7 +5,7 @@
 
 use super::Stmt;
 
-pub const ALL: &[&Stmt] = &[&UPSERT, &SET_EMBEDDING, &LIST_META, &PAGE, &BY_NAME, &DELETE, &EMBED_BACKLOG];
+pub const ALL: &[&Stmt] = &[&UPSERT, &SET_EMBEDDING, &LIST_META, &PAGE, &BY_NAME, &EXPOSED_PAGE, &EXPOSED_ONE, &DELETE, &EMBED_BACKLOG];
 
 /// Create or replace by (vault, name). The vector goes; `SET_EMBEDDING` sets it again if one can be made.
 pub const UPSERT: Stmt = Stmt::new(
@@ -32,6 +32,19 @@ pub const LIST_META: Stmt = Stmt::new(
 pub const PAGE: Stmt = Stmt::new(
     "skills.page",
     "SELECT id, vault, name, description, updated_at FROM skill WHERE vault = $vault AND name > $after ORDER BY name LIMIT $limit",
+);
+
+/// One page of the skills of `$vault` that an owner of it saved (`$owners`), by name, after `$after`: what
+/// `resources/list` offers when the space allows it (#269). Keyset paging on the `(vault, name)` index.
+pub const EXPOSED_PAGE: Stmt = Stmt::new(
+    "skills.exposed_page",
+    "SELECT id, vault, name, description, updated_at FROM skill WHERE vault = $vault AND name > $after AND owner IN $owners ORDER BY name LIMIT $limit",
+);
+
+/// One skill of `$vault` by name, only if an owner of the space saved it.
+pub const EXPOSED_ONE: Stmt = Stmt::new(
+    "skills.exposed_one",
+    "SELECT id, vault, name, description, body, updated_at FROM skill WHERE vault = $vault AND name = $name AND owner IN $owners LIMIT 1",
 );
 
 pub const BY_NAME: Stmt = Stmt::new("skills.by_name", "SELECT * FROM skill WHERE vault IN $vaults AND name = $name ORDER BY id");

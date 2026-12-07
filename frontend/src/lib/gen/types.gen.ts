@@ -377,6 +377,10 @@ export type AmbiguousTarget = {
     name: string;
 };
 
+export type AnswerList = {
+    results: Array<SavedAnswerOut>;
+};
+
 /**
  * Which kind of event a filter chip asks for.
  */
@@ -700,6 +704,17 @@ export type BootstrapOut = {
      * The button label ("Continue with {oidc_provider}") when an OpenID Connect provider is configured.
      */
     oidc_provider?: string | null;
+    /**
+     * Whether the login page shows the email and password form. `false` only when an admin hid it and single
+     * sign-on is set up (and the server's `SHOW_PASSWORD_FORM` is not on); `/login?password=1` shows it anyway.
+     */
+    password_form: boolean;
+    /**
+     * Who may create an account: `open`, `invite` (only listed emails) or `closed` (only invitation links).
+     * The login page offers "Sign up" unless this is `closed`. An empty server always reads `open`: its first
+     * account can always register. The allowlist itself is never public.
+     */
+    signup: string;
 };
 
 export type Callback = {
@@ -816,6 +831,16 @@ export type ChangeBody = {
      * The same rules as sign-up (8 characters, at most 72 bytes).
      */
     new_password: string;
+};
+
+export type ChangeLogCheck = {
+    behind: boolean;
+    /**
+     * 1 when the counter is behind the log, else 0.
+     */
+    count: number;
+    counter: number;
+    top: number;
 };
 
 /**
@@ -1315,6 +1340,43 @@ export type DocumentOut = {
     vault: string;
 };
 
+export type DreamRun = {
+    /**
+     * The caller may undo it: it is not undone, and they ran it or own the space.
+     */
+    can_undo: boolean;
+    changes: number;
+    ends_at: string;
+    id: string;
+    started_at: string;
+    undone: boolean;
+    user_email?: string | null;
+    /**
+     * Who ran it.
+     */
+    user_id: string;
+};
+
+export type DuplicateCheck = {
+    /**
+     * The check stopped at 10,000 pairs: there may be more.
+     */
+    capped: boolean;
+    examples: Array<DuplicateExample>;
+    /**
+     * Pairs found, less the examples dropped since (an entity gone).
+     */
+    total: number;
+};
+
+/**
+ * Two entities of one kind that are probably the same thing; `left` has the smaller id.
+ */
+export type DuplicateExample = {
+    left: PairEntity;
+    right: PairEntity;
+};
+
 export type EnabledBody = {
     /**
      * `false` switches AI off for the whole organisation: no model is called for its content with any key,
@@ -1358,6 +1420,21 @@ export type Enrolment = {
      * The secret in base32, for typing into an authenticator app by hand. Shown only now.
      */
     secret: string;
+};
+
+export type EntityCheck = {
+    /**
+     * The first 200 of them in catalogue order (table, then name), as named now; one deleted since is left out.
+     */
+    examples: Array<ExampleEntity>;
+    /**
+     * Why the check says nothing, when it was skipped.
+     */
+    note?: string | null;
+    /**
+     * Every entity the check found.
+     */
+    total: number;
 };
 
 export type EntityCreate = {
@@ -1535,6 +1612,15 @@ export type EventOut = {
 };
 
 /**
+ * An entity named in a check, as it is now.
+ */
+export type ExampleEntity = {
+    id: string;
+    kind: string;
+    name: string;
+};
+
+/**
  * What the exports list shows (never the archive).
  */
 export type ExportRow = {
@@ -1614,6 +1700,17 @@ export type ExtensionWithSecret = {
      * (`X-Eunomia-Signature: sha256=<hex HMAC-SHA256>`). Rotate to get a new one.
      */
     secret: string;
+};
+
+/**
+ * The fact a missing link was found in, as it is now.
+ */
+export type FactRef = {
+    id: string;
+    /**
+     * Untrusted text: written by anyone who could write to the space, or extracted from a document.
+     */
+    text: string;
 };
 
 /**
@@ -1752,6 +1849,31 @@ export type GraphOut = {
     edges: Array<GraphEdge>;
     nodes: Array<GraphNode>;
 };
+
+/**
+ * The stored report with each example's current name and kind, or `{"status": "pending"}`.
+ */
+export type HealthReport = {
+    /**
+     * The space's change-log counter when the run was queued.
+     */
+    change_seq?: number | null;
+    /**
+     * When the checks ran (RFC 3339).
+     */
+    computed_at?: string | null;
+    likely_duplicate?: null | DuplicateCheck;
+    missing_link?: null | MissingLinkCheck;
+    no_links?: null | EntityCheck;
+    ontology_seq?: number | null;
+    status: HealthStatus;
+    structural?: null | StructuralChecks;
+    stuck_summary?: null | EntityCheck;
+    thin?: null | EntityCheck;
+    vault?: string | null;
+};
+
+export type HealthStatus = 'pending' | 'ready';
 
 /**
  * A held secret as listed. Never its value or ciphertext.
@@ -2609,6 +2731,34 @@ export type MfaStatus = {
     unreadable: boolean;
 };
 
+export type MissingLinkCheck = {
+    /**
+     * The check stopped at 10,000 pairs: there may be more.
+     */
+    capped: boolean;
+    /**
+     * The first 200 in catalogue order of the fact's subject, as they are now.
+     */
+    examples: Array<MissingLinkExample>;
+    /**
+     * Names left out because facts of more than 50 different subjects use them: a common word, not a reference.
+     */
+    skipped_names: number;
+    /**
+     * Pairs found, less the examples dropped since (a pair linked, or an entity or fact gone, since the run).
+     */
+    total: number;
+};
+
+/**
+ * A fact on `from` that names `to`, which `from` is not linked to.
+ */
+export type MissingLinkExample = {
+    fact: FactRef;
+    from: PairEntity;
+    to: PairEntity;
+};
+
 export type ModelsOut = {
     /**
      * Null on success.
@@ -2928,6 +3078,19 @@ export type OwnerAvailability = {
  */
 export type OwnerBlock = 'reserved' | 'has_account' | 'pending_claim';
 
+/**
+ * An entity named in a pair, as it is now, with its visible aliases.
+ */
+export type PairEntity = {
+    /**
+     * The aliases a person set (never the internal merge redirects).
+     */
+    aliases: Array<string>;
+    id: string;
+    kind: string;
+    name: string;
+};
+
 export type PatchBody = {
     description?: string | null;
     /**
@@ -3030,7 +3193,8 @@ export type PeopleReport = {
 export type Person = {
     /**
      * Why this person is an admin: `creator` (the first account), `operator` (listed in the server's
-     * admin emails), `granted` (made an admin in the app), or empty for a member.
+     * admin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave
+     * the group), `granted` (made an admin in the app), or empty for a member.
      */
     admin: string;
     /**
@@ -3499,6 +3663,18 @@ export type RecordTypeProfile = {
     source: string;
 };
 
+export type RecordsCheck = {
+    /**
+     * The list reached its limit (1,000): there may be more.
+     */
+    capped: boolean;
+    count: number;
+    /**
+     * Record ids (memories or relations), not entity ids.
+     */
+    ids: Array<string>;
+};
+
 export type RecoveryCodesOut = {
     /**
      * Shown once. Each works once, in place of an authenticator code.
@@ -3786,6 +3962,32 @@ export type Rule = {
 };
 
 /**
+ * A saved answer as a tool or route returns it.
+ */
+export type SavedAnswerOut = {
+    answer: string;
+    /**
+     * The memories it rests on (their ids). Only ever memories.
+     */
+    cited: Array<string>;
+    created_at: string;
+    id: string;
+    /**
+     * Saved by the caller.
+     */
+    mine: boolean;
+    question: string;
+    /**
+     * A cited memory was deleted or changed since the answer was saved: recall no longer returns it.
+     */
+    stale: boolean;
+    /**
+     * The space it is filed in (its id).
+     */
+    vault: string;
+};
+
+/**
  * Seats in use, in the words the billing service needs.
  */
 export type Seats = {
@@ -3873,6 +4075,10 @@ export type SettingsOut = {
     openai_base_url: string;
     owner_name: string;
     /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only. Default true.
+     */
+    personalise_ranking: boolean;
+    /**
      * Probe for an internet connection before a scheduled sync and skip it quietly while offline.
      * Default true. "Sync now" reports `status: "offline"` instead of failing.
      */
@@ -3908,6 +4114,10 @@ export type SettingsUpdate = {
      * The user's own name, used by email extraction so facts about the mailbox owner have a subject ("" = unknown)
      */
     owner_name?: string | null;
+    /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing.
+     */
+    personalise_ranking?: boolean | null;
     /**
      * Skip scheduled syncs while there is no internet connection (default true).
      */
@@ -3950,11 +4160,40 @@ export type ShareCodeRequest = {
  */
 export type SignInOut = AuthOut | MfaPendingOut;
 
+export type SignupChange = {
+    /**
+     * The emails that may sign up while `mode` is `invite`. Replaces the whole list. Leave out to keep it.
+     */
+    allowlist?: Array<string> | null;
+    /**
+     * Hide the email and password form on the sign-in page, so people use the single sign-on button. Refused
+     * unless a single sign-on provider is set up and your own account is linked to it. Leave out to keep it.
+     */
+    hide_password_form?: boolean | null;
+    /**
+     * `open` (anyone can create an account), `invite` (only the emails on the allowlist, and people with an
+     * invitation link) or `closed` (only people with an invitation link). Leave out to keep it as it is.
+     */
+    mode?: string | null;
+};
+
 export type SignupPolicy = {
     /**
      * The emails that may sign up when `mode` is `invite`. Empty unless you are the server's operator.
      */
     allowlist: Array<string>;
+    /**
+     * What the `SIGNUP` environment setting says, whether or not it is in force.
+     */
+    environment_mode: string;
+    /**
+     * An admin chose to hide the email and password form on the sign-in page.
+     */
+    hide_password_form: boolean;
+    /**
+     * `SIGNUP_LOCKED` is set: the server's environment decides, and this cannot be changed from Settings.
+     */
+    locked: boolean;
     /**
      * `open`, `invite` or `closed`.
      */
@@ -3964,9 +4203,26 @@ export type SignupPolicy = {
      */
     operators: Array<string>;
     /**
+     * `SHOW_PASSWORD_FORM` is set on the server, so the form shows whatever the choice above says.
+     */
+    password_form_forced: boolean;
+    /**
+     * Where `mode` comes from: `settings` (an admin chose it here) or `environment` (the `SIGNUP` setting).
+     */
+    source: string;
+    /**
+     * Whether a single sign-on provider is set up, which hiding the password form needs.
+     */
+    sso_available: boolean;
+    /**
      * The policy in words.
      */
     summary: string;
+    /**
+     * When it was last changed in Settings, and by whom (their email).
+     */
+    updated_at?: string | null;
+    updated_by?: string | null;
 };
 
 /**
@@ -3991,6 +4247,32 @@ export type Similarity = {
      * "semantic" (model embeddings) or "lexical" (hashed words, no model)
      */
     space: string;
+};
+
+export type SkillsAsResourcesBody = {
+    /**
+     * Whether connected AI apps may load the skills this space's owners saved.
+     */
+    on: boolean;
+};
+
+export type SkillsAsResourcesOut = {
+    /**
+     * The setting after the change.
+     */
+    on: boolean;
+};
+
+export type Skipped = {
+    /**
+     * `link`, or the field: `name`, `aliases` or `summary`.
+     */
+    change: string;
+    /**
+     * The link or entity the change was about.
+     */
+    id: string;
+    reason: string;
 };
 
 /**
@@ -4101,6 +4383,13 @@ export type StrictBody = {
      * Only approved kinds and links.
      */
     on: boolean;
+};
+
+export type StructuralChecks = {
+    change_log: ChangeLogCheck;
+    dangling_memories: RecordsCheck;
+    dangling_relations: RecordsCheck;
+    misfiled_memories: RecordsCheck;
 };
 
 /**
@@ -4317,6 +4606,18 @@ export type TransferRequest = {
     email: string;
 };
 
+export type UndoOut = {
+    run_id: string;
+    /**
+     * Changes left as they are, each with why. A skip never stops the rest.
+     */
+    skipped: Array<Skipped>;
+    /**
+     * Changes reverted.
+     */
+    undone: number;
+};
+
 /**
  * Body of `POST /update/request` and `/update/check`.
  */
@@ -4482,6 +4783,10 @@ export type VaultWithRole = {
     kind: string;
     name: string;
     role: string;
+    /**
+     * Connected AI apps may load the skills this space's owners saved (an owner turns it on in the browser).
+     */
+    skills_as_resources: boolean;
 };
 
 export type VerifyOut = {
@@ -5372,6 +5677,101 @@ export type SetServerSecurityResponses = {
 };
 
 export type SetServerSecurityResponse = SetServerSecurityResponses[keyof SetServerSecurityResponses];
+
+export type GetServerSignupData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/admin/signup';
+};
+
+export type GetServerSignupErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetServerSignupError = GetServerSignupErrors[keyof GetServerSignupErrors];
+
+export type GetServerSignupResponses = {
+    200: SignupPolicy;
+};
+
+export type GetServerSignupResponse = GetServerSignupResponses[keyof GetServerSignupResponses];
+
+export type SetServerSignupData = {
+    body: SignupChange;
+    path?: never;
+    query?: never;
+    url: '/api/admin/signup';
+};
+
+export type SetServerSignupErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SetServerSignupError = SetServerSignupErrors[keyof SetServerSignupErrors];
+
+export type SetServerSignupResponses = {
+    200: SignupPolicy;
+};
+
+export type SetServerSignupResponse = SetServerSignupResponses[keyof SetServerSignupResponses];
+
+export type ListSavedAnswersData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * the space
+         */
+        vault_id: string;
+    };
+    url: '/api/answers';
+};
+
+export type ListSavedAnswersErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ListSavedAnswersError = ListSavedAnswersErrors[keyof ListSavedAnswersErrors];
+
+export type ListSavedAnswersResponses = {
+    200: AnswerList;
+};
+
+export type ListSavedAnswersResponse = ListSavedAnswersResponses[keyof ListSavedAnswersResponses];
+
+export type DeleteSavedAnswerData = {
+    body?: never;
+    path: {
+        answer_id: string;
+    };
+    query?: never;
+    url: '/api/answers/{answer_id}';
+};
+
+export type DeleteSavedAnswerErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type DeleteSavedAnswerError = DeleteSavedAnswerErrors[keyof DeleteSavedAnswerErrors];
+
+export type DeleteSavedAnswerResponses = {
+    200: DeletedBody;
+};
+
+export type DeleteSavedAnswerResponse = DeleteSavedAnswerResponses[keyof DeleteSavedAnswerResponses];
 
 export type ListAuditData = {
     body?: never;
@@ -9772,6 +10172,130 @@ export type CloneVaultResponses = {
 
 export type CloneVaultResponse = CloneVaultResponses[keyof CloneVaultResponses];
 
+export type AddMemberDirectlyData = {
+    body: InviteRequest;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/direct-members';
+};
+
+export type AddMemberDirectlyErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type AddMemberDirectlyError = AddMemberDirectlyErrors[keyof AddMemberDirectlyErrors];
+
+export type AddMemberDirectlyResponses = {
+    200: MemberOut;
+};
+
+export type AddMemberDirectlyResponse = AddMemberDirectlyResponses[keyof AddMemberDirectlyResponses];
+
+export type ListVaultDreamsData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/dreams';
+};
+
+export type ListVaultDreamsErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ListVaultDreamsError = ListVaultDreamsErrors[keyof ListVaultDreamsErrors];
+
+export type ListVaultDreamsResponses = {
+    200: Array<DreamRun>;
+};
+
+export type ListVaultDreamsResponse = ListVaultDreamsResponses[keyof ListVaultDreamsResponses];
+
+export type UndoVaultDreamData = {
+    body?: never;
+    path: {
+        vault_id: string;
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/dreams/{run_id}/undo';
+};
+
+export type UndoVaultDreamErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type UndoVaultDreamError = UndoVaultDreamErrors[keyof UndoVaultDreamErrors];
+
+export type UndoVaultDreamResponses = {
+    200: UndoOut;
+};
+
+export type UndoVaultDreamResponse = UndoVaultDreamResponses[keyof UndoVaultDreamResponses];
+
+export type ExportVaultMarkdownData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/export.zip';
+};
+
+export type ExportVaultMarkdownErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ExportVaultMarkdownError = ExportVaultMarkdownErrors[keyof ExportVaultMarkdownErrors];
+
+export type ExportVaultMarkdownResponses = {
+    /**
+     * ZIP of markdown files
+     */
+    200: Blob | File;
+};
+
+export type ExportVaultMarkdownResponse = ExportVaultMarkdownResponses[keyof ExportVaultMarkdownResponses];
+
+export type GetVaultHealthData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/health';
+};
+
+export type GetVaultHealthErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type GetVaultHealthError = GetVaultHealthErrors[keyof GetVaultHealthErrors];
+
+export type GetVaultHealthResponses = {
+    200: HealthReport;
+};
+
+export type GetVaultHealthResponse = GetVaultHealthResponses[keyof GetVaultHealthResponses];
+
 export type CheckVaultIntegrityData = {
     body?: never;
     path: {
@@ -10396,6 +10920,30 @@ export type DeleteVaultShareCodeResponses = {
 };
 
 export type DeleteVaultShareCodeResponse = DeleteVaultShareCodeResponses[keyof DeleteVaultShareCodeResponses];
+
+export type SetVaultSkillsAsResourcesData = {
+    body: SkillsAsResourcesBody;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/skills-as-resources';
+};
+
+export type SetVaultSkillsAsResourcesErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type SetVaultSkillsAsResourcesError = SetVaultSkillsAsResourcesErrors[keyof SetVaultSkillsAsResourcesErrors];
+
+export type SetVaultSkillsAsResourcesResponses = {
+    200: SkillsAsResourcesOut;
+};
+
+export type SetVaultSkillsAsResourcesResponse = SetVaultSkillsAsResourcesResponses[keyof SetVaultSkillsAsResourcesResponses];
 
 export type TransferOwnershipData = {
     body: TransferRequest;

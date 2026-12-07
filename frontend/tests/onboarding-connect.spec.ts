@@ -26,7 +26,7 @@ test.describe("Onboarding: Connect your AI", () => {
 
   test("lands on the app picker with nothing preselected, and an app opens its own guide", async ({ page }) => {
     await registerToConnectStep(page, { admin: true });
-    for (const app of ["ChatGPT", "Claude Code", "Codex", "Other apps"]) await expect(page.getByRole("link", { name: new RegExp(`^${app}`) })).toBeVisible();
+    for (const app of ["ChatGPT", "Claude Code", "Codex", "mcpfs", "Other apps"]) await expect(page.getByRole("link", { name: new RegExp(`^${app}`) })).toBeVisible();
     // The token method waits behind the Advanced disclosure, with no app chosen.
     await expect(page.getByRole("button", { name: "Generate a token" })).toBeHidden();
     await page.getByText("Advanced: use an API token").click();
@@ -48,6 +48,18 @@ test.describe("Onboarding: Connect your AI", () => {
     expect(pasted.startsWith("---")).toBe(false);
     expect(saved.endsWith(`${pasted}\n`) || saved.endsWith(pasted)).toBe(true);
     await expect(page.getByRole("heading", { name: "5. Start a new Claude Code session" })).toBeVisible();
+  });
+
+  test("the mcpfs guide gives a mount command for this server, with a deadline", async ({ page }) => {
+    await registerToConnectStep(page);
+    const origin = new URL(page.url()).origin;
+    await page.getByRole("link", { name: /^mcpfs/ }).click();
+    await expect(page.getByRole("heading", { name: "Connect mcpfs", level: 1 })).toBeVisible();
+    const mount = page.getByLabel("Mount commands", { exact: true });
+    await expect(mount).toContainText("read -rsp 'Token: ' MCPFS_BEARER_TOKEN; echo; export MCPFS_BEARER_TOKEN");
+    await expect(mount).toContainText(`target/release/mcpfs-fusefs mount '${origin}/mcp?deadline_ms=4500&pages=2000' /mnt/cupel`);
+    await page.getByRole("button", { name: "Copy mount commands" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await mount.textContent());
   });
 
   test("each client gets its own token and a ready-to-paste setup with this URL", async ({ page }) => {

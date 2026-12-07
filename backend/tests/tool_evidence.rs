@@ -139,6 +139,8 @@ async fn seeded_success_contract_covers_every_registered_tool() {
     let other = second["entity"]["id"].clone();
     let memory = first["memory"]["id"].clone();
     success(app.tool("entity_relate", json!({"from_id":entity,"to_id":other,"label":"knows"})).await);
+    // Matches the recall case below, which must not count a saved answer's text as evidence.
+    let kept = success(app.tool("answer_save", json!({"question":"Fixture sample999777","answer":"sample999777","memory_ids":[memory]})).await);
     let vault = success(app.tool("ontology_get", json!({})).await)["vault"].clone();
     success(app.tool("ontology_propose", json!({
         "properties":[{"kind":"person","name":"score","datatype":"number"}],
@@ -176,6 +178,8 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("search", json!({"query":"Fixture","mode":"keyword","sources":["fixture","sample999777"]}), "/results/0/title", json!("Stored fixture")),
         ("recall", json!({"query":"Fixture sample999777"}), "/results/0/text", json!("Fixture has 42 points")),
         ("reflect", json!({"query":"Fixture sample999777"}), "/mode", json!("recall_only")),
+        ("answer_save", json!({"question":"sample999777","answer":"sample999777","memory_ids":[memory]}), "/id", json!("<server-id>")),
+        ("answer_delete", json!({"answer_id":kept["id"]}), "/deleted", json!(true)),
         ("entities_search", json!({"query":"","limit":999777}), "/total", json!(2)),
         ("entities_get", json!({"id":entity}), "/properties/0/value", json!(42.0)),
         ("entities_graph", json!({"kinds":["person","sample999777"]}), "/nodes/0/kind", json!("person")),
@@ -200,6 +204,7 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("vault_members", json!({"vault_id":space}), "/results/0/role", json!("owner")),
         ("vault_get", json!({"vault_id":space}), "/member_count", json!(1)),
         ("vault_check", json!({"vault_id":space}), "/ok", json!(true)),
+        ("vault_health", json!({"vault_id":space}), "/status", json!("pending")),
         ("vault_repair", json!({"vault_id":space}), "/ok", json!(true)),
         ("vault_peers", json!({"vault_id":space}), "/links", json!([])),
         ("changes_since", json!({"limit":999777}), "/changes/0/seq", json!(1)),
@@ -230,17 +235,34 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("vault_share_code", json!({"vault_id":space}), "/expires_at", json!("<server-time>")),
         ("vault_delete", json!({"vault_id":spare}), "/deleted", json!(true)),
     ];
+    // Before the cases below write their canary-named entities, so the worklist names none of them.
+    // A dream needs a stored health report (made here, as the job would) and its undo needs the run it opened. Both
+    // results are the worklist and counts the server computed, with no value from a request: an empty policy,
+    // so the status and the count are kept as evidence.
+    let org = app.state.org(&app.user.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(vault_id).unwrap(), 1, 1).await.unwrap();
+    let opened = receipt(&app, "dream", json!({"vault_id":vault_id}), "/status", json!("ready")).await;
+    assert_eq!(opened["status"], "ready", "{opened}");
+    covered.insert("dream");
+    receipt(&app, "dream_undo", json!({"vault_id":vault_id,"run_id":opened["run_id"]}), "/undone", json!(0)).await;
+    covered.insert("dream_undo");
     for (name, args, pointer, expected) in cases {
         if name == "code_entity_upsert" {
             success(app.tool(name, json!({"kind":"repository","name":"Fixture repository"})).await);
         }
-        receipt(&app, name, args, pointer, expected).await;
+        let out = receipt(&app, name, args, pointer, expected).await;
+        if name == "recall" {
+            assert_eq!(out["saved_answers"][0]["answer"], "sample999777", "recall: the saved answer was not returned");
+        }
         covered.insert(name);
     }
     // Membership tools require an actual invited user. They stay local to this fresh control DB.
     let guest = common::register(&app.state, "guest@example.com").await;
     receipt(&app, "vault_invite", json!({"vault_id":space,"email":guest.email,"role":"member"}), "/role", json!("<echo-only>")).await;
     covered.insert("vault_invite");
+    let direct = common::register(&app.state, "direct@example.com").await;
+    receipt(&app, "vault_add_member", json!({"vault_id":space,"email":direct.email,"role":"member"}), "/role", json!("<echo-only>")).await;
+    covered.insert("vault_add_member");
     let guest_app = TestApp { user:guest.clone(), state:app.state.clone(), token:app.token.clone(), router:app.router.clone() };
     receipt(&guest_app, "vault_invitations", json!({}), "/results/0/role", json!("member")).await;
     covered.insert("vault_invitations");

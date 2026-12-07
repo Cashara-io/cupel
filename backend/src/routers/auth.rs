@@ -92,6 +92,13 @@ struct BootstrapOut {
     oidc_provider: Option<String>,
     /// This server sends email (`SMTP_HOST` is set), so "Forgot password?" and emailed invitations work.
     email_enabled: bool,
+    /// Who may create an account: `open`, `invite` (only listed emails) or `closed` (only invitation links).
+    /// The login page offers "Sign up" unless this is `closed`. An empty server always reads `open`: its first
+    /// account can always register. The allowlist itself is never public.
+    signup: String,
+    /// Whether the login page shows the email and password form. `false` only when an admin hid it and single
+    /// sign-on is set up (and the server's `SHOW_PASSWORD_FORM` is not on); `/login?password=1` shows it anyway.
+    password_form: bool,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -303,8 +310,8 @@ const SIGNUP_REFUSED: &str = concat!("Signing up here is by invitation. Ask your
 fn signup_refusal_reason(mode: &str, reserved: bool) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
         _ if reserved => "the address is in EUNOMIA_ADMIN_EMAILS and needs an account made first",
-        "invite" => "SIGNUP=invite and the address is not in SIGNUP_ALLOWLIST",
-        "closed" => "SIGNUP=closed",
+        "invite" => "sign-up is invite only and the address is not on the allowlist (SIGNUP_ALLOWLIST or Settings > People)",
+        "closed" => "sign-up is closed (SIGNUP=closed or Settings > People)",
         _ => "SIGNUP has an unknown value, which closes signup",
     }
 }
@@ -345,9 +352,11 @@ async fn register(
         }
         _ => None,
     };
-    let mode = std::env::var("SIGNUP").unwrap_or_default();
-    if invitation.is_none() && (reserved || !signup_allowed(&mode, has_users, &body.email, &std::env::var("SIGNUP_ALLOWLIST").unwrap_or_default())) {
-        tracing::info!(signup = %mode, reserved, reason = signup_refusal_reason(&mode, reserved), "signup refused by the SIGNUP policy");
+    // the sign-up policy in force: what an admin chose in Settings, or the SIGNUP environment (always, while SIGNUP_LOCKED pins it)
+    let policy = crate::signup::policy(&state.control).await?;
+    let mode = policy.mode.as_str();
+    if invitation.is_none() && (reserved || !signup_allowed(mode, has_users, &body.email, &policy.allowlist_csv())) {
+        tracing::info!(signup = %mode, source = policy.source.as_str(), reserved, reason = signup_refusal_reason(mode, reserved), "signup refused by the sign-up policy");
         return Err(AppError::coded(ErrorCode::AuthForbidden, SIGNUP_REFUSED));
     }
     let created = match &invitation {
@@ -760,7 +769,11 @@ async fn bootstrap(State(state): State<AppState>) -> AppResult<Json<BootstrapOut
         crate::oidc::AuthMode::Both => AuthModeOut::Both,
         crate::oidc::AuthMode::Oidc => AuthModeOut::Oidc,
     };
-    Ok(Json(BootstrapOut { has_users, auth_mode, oidc_provider: auth.oidc.as_ref().map(|o| o.provider_name.clone()), email_enabled: state.mailer.enabled() }))
+    let policy = crate::signup::policy(&state.control).await?;
+    let sso = auth.oidc.is_some() && auth.mode != crate::oidc::AuthMode::Password;
+    let signup = if has_users { policy.mode.as_str() } else { "open" }.to_string();
+    let password_form = !crate::signup::password_form_hidden(&policy, sso);
+    Ok(Json(BootstrapOut { has_users, auth_mode, oidc_provider: auth.oidc.as_ref().map(|o| o.provider_name.clone()), email_enabled: state.mailer.enabled(), signup, password_form }))
 }
 
 #[derive(utoipa::OpenApi)]
@@ -804,7 +817,7 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_policy_in_the_log_only() {
-        assert!(signup_refusal_reason("invite", false).contains("SIGNUP_ALLOWLIST"));
+        assert!(signup_refusal_reason("invite", false).contains("allowlist"));
         assert!(signup_refusal_reason("closed", false).contains("closed"));
         assert!(signup_refusal_reason("junk", false).contains("closes"), "a typo closes, and the log says so");
         assert!(!SIGNUP_REFUSED.contains("SIGNUP"), "the person sees no setting names");

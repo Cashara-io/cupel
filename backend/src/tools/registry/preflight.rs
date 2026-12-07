@@ -21,9 +21,9 @@ pub(super) struct Refusal {
 pub(super) fn result(tool: &str, error: AppError) -> AppResult<Value> {
     match tool {
         "search" | "recall" | "reflect" => Err(error),
-        "vault_get" | "vault_clone" | "vault_merge" | "vault_invite" | "vault_members"
+        "vault_get" | "vault_clone" | "vault_merge" | "vault_invite" | "vault_add_member" | "vault_members"
         | "vault_remove_member" | "vault_set_role" | "vault_transfer_ownership" | "vault_leave"
-        | "vault_check" | "vault_repair" | "vault_accept_invitation" | "vault_decline_invitation"
+        | "vault_check" | "vault_health" | "vault_repair" | "vault_accept_invitation" | "vault_decline_invitation"
         | "vault_rename" | "vault_delete" => Ok(crate::vaults::tools::err_app(tool, &error)),
         _ => Ok(error.to_tool_value()),
     }
@@ -61,6 +61,7 @@ pub(super) fn check(name: &str, spec: &ToolSpec, args: &Value) -> Result<(), Box
 fn refusal_action(tool: &str) -> &'static str {
     match tool {
         "vault_invite" => "vault.invite",
+        "vault_add_member" => "vault.add_member",
         "vault_remove_member" => "vault.member_remove",
         "vault_set_role" => "vault.role",
         "vault_transfer_ownership" => "vault.transfer",
