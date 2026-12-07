@@ -301,17 +301,10 @@ async fn an_org_one_schema_behind_ranks_as_before_and_records_nothing() {
     let u = app.user.clone();
     let (a, b) = twins(&app, &u, None).await;
     let baseline = ids(&ok(&app, &u, "recall", json!({"query": Q})).await);
-    // the table really is missing, and the pool serves the org at the oldest supported schema
-    app.db().await.test_raw().query("REMOVE TABLE entity_heat").await.unwrap().check().unwrap();
-    app.control()
-        .test_raw()
-        .query("UPDATE $t SET schema_version = $v")
-        .bind(("t", u.org.tenant_record()))
-        .bind(("v", eunomia_backend::migrate::MIN_SUPPORTED_TENANT))
-        .await
-        .unwrap()
-        .check()
-        .unwrap();
+    // the table really is missing, and the pool serves the org at the schema before it. Tenant 0050 made 0049 the
+    // oldest schema the server serves, so this serves the org below that floor, which only a test can do.
+    app.db().await.test_raw().query("REMOVE EVENT saved_answer_follows_memory ON memory; REMOVE TABLE saved_answer; REMOVE TABLE entity_heat").await.unwrap().check().unwrap();
+    eunomia_backend::pool::test_hooks::serve_at_schema(Some(eunomia_backend::heat::SCHEMA_VERSION - 1));
     app.state.pool.evict(&u.org);
     assert!(!eunomia_backend::heat::enabled(&app.db().await));
 

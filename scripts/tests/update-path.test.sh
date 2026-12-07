@@ -74,10 +74,11 @@ VOLATILE="${UPDATE_PATH_VOLATILE:-job job_leader audit_event audit_log tool_usag
 # 0044_audit_chain: access reviews and their decisions; 0045_erasure: data-subject export archives;
 # 0046_fact_dates: the fact-date backfill's per-org marker and its ledger of re-dated facts, empty because
 # the seed cites no record; 0049_entity_heat: per-person heat, which the reads below add to, so it is left out of
-# the exact count comparisons, as HEAT_TABLES, and checked on its own). Where <from-tag> lacks one, the update must add it to
+# the exact count comparisons, as HEAT_TABLES, and checked on its own; 0050_saved_answer: saved answers, empty because
+# the seed saves none). Where <from-tag> lacks one, the update must add it to
 # every org database, holding only what the backfill writes (new_rows below). Their counts are checked
 # on their own, so they are left out of the before/after diff.
-NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated entity_heat}"
+NEW_TABLES="${UPDATE_PATH_NEW_TABLES:-change change_seq redact_backfill peer_instance peer_share peer_link peer_item credential_ref secret_provider secret_request vault_secret ontology_kind ontology_link ontology_property entity_property ontology_metric ontology_event composio_file access_review access_review_decision subject_export fact_dates_backfill fact_dates_redated entity_heat saved_answer}"
 # Control tables added by control migrations (0009: two-step verification; 0011: erasure records and the
 # per-workspace erasure locks; 0012: organisation invitations; 0016: an organisation's AI settings, the
 # metered usage counters and the operator's price rows). Empty after an update: nothing backfills them, the

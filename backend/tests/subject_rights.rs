@@ -132,9 +132,13 @@ async fn seed(app: &TestApp, who: &User, bob: &User) -> Seeded {
     let team = call(state, &app.user, "vault_create", json!({"name": format!("Team {mark}"), "kind": "org"})).await["id"].as_str().unwrap().to_string();
     call(state, &app.user, "vault_invite", json!({"vault_id": team, "email": who.email})).await;
     call(state, who, "vault_accept_invitation", json!({"vault_id": team})).await;
-    call(state, who, "memory_write", json!({"subject_name": "Quarterly plan", "subject_kind": "organisation", "vault_id": team, "text": "Plan agreed by the team"})).await;
-    // the owner mentions them by email, in another case, in the shared space: a fact and an entity name (scrubbed, not deleted)
+    let plan = call(state, who, "memory_write", json!({"subject_name": "Quarterly plan", "subject_kind": "organisation", "vault_id": team, "text": "Plan agreed by the team"})).await["memory"]["id"].clone();
+    // saved answers (#274): one the person saved in the shared space (deleted with them), and one the owner saved
+    // that mentions their email in another case (it stays, scrubbed)
+    call(state, who, "answer_save", json!({"question": "What did the team agree?", "answer": "The plan.", "memory_ids": [plan], "vault_id": team})).await;
     let shouted = who.email.to_uppercase().replacen("EXAMPLE", "Example", 1);
+    call(state, &app.user, "answer_save", json!({"question": format!("Who sends the invoices to {shouted}?"), "answer": format!("Reach {shouted} for invoices."), "memory_ids": [plan], "vault_id": team})).await;
+    // the owner mentions them by email, in another case, in the shared space: a fact and an entity name (scrubbed, not deleted)
     call(state, &app.user, "memory_write", json!({"subject_name": "Contacts", "subject_kind": "organisation", "vault_id": team, "text": format!("Reach {shouted} for invoices")})).await;
     call(state, &app.user, "memory_write", json!({"subject_name": format!("Billing desk {shouted}"), "subject_kind": "person", "vault_id": team, "text": "Handles refunds"})).await;
     // a relation the person wrote between two of the owner's entities in the shared space (it stays, reassigned)
@@ -156,7 +160,8 @@ async fn seed(app: &TestApp, who: &User, bob: &User) -> Seeded {
     call(state, who, "memory_write", json!({"subject_name": "Club rules", "subject_kind": "organisation", "vault_id": club, "text": "Meet on Fridays"})).await;
 
     // their personal space: entities, facts, a relation, a skill, a document (indexed by the worker)
-    call(state, who, "memory_write", json!({"subject_name": "Dr Lee", "subject_kind": "person", "text": format!("My GP, {mark}")})).await;
+    let gp = call(state, who, "memory_write", json!({"subject_name": "Dr Lee", "subject_kind": "person", "text": format!("My GP, {mark}")})).await["memory"]["id"].clone();
+    call(state, who, "answer_save", json!({"question": format!("Who is my GP {mark}?"), "answer": format!("Dr Lee {mark}"), "memory_ids": [gp]})).await;
     call(state, who, "memory_write", json!({"subject_name": "Clinic", "subject_kind": "organisation", "text": "Open late on Thursdays"})).await;
     call(state, who, "code_entity_upsert", json!({"kind": "repository", "name": format!("{mark}-repo")})).await;
     call(state, who, "skill_save", json!({"name": "private-runbook", "description": "steps", "body": format!("steps {mark}")})).await;
@@ -410,6 +415,12 @@ async fn erasure_removes_every_category_and_proves_it() {
     let kept: Vec<Value> = db.test_raw().query("SELECT text, <string> owner AS owner FROM memory WHERE vault = $v").bind(("v", rec(&team))).await.unwrap().take(0).unwrap();
     assert!(kept.iter().any(|m| m["text"] == "Plan agreed by the team" && m["owner"] == app.user.id.to_string()), "{kept:?}");
     assert!(kept.iter().any(|m| m["text"].as_str().unwrap().contains("[erased person]")), "{kept:?}");
+    // saved answers: the person's own (in the shared space and their personal one) are gone; the owner's stays, scrubbed
+    let answers: Vec<Value> = db.test_raw().query("SELECT question, answer FROM saved_answer").await.unwrap().take(0).unwrap();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert!(answers[0]["question"].as_str().unwrap().contains("[erased person]") && answers[0]["answer"].as_str().unwrap().contains("[erased person]"), "{answers:?}");
+    assert!(record["counts"]["saved_answers"].as_i64().unwrap() >= 2, "{record}");
+    assert!(check.contains_key("saved_answer"), "the post-check counts saved answers: {record}");
     let rel: Vec<Value> = db.test_raw().query("SELECT <string> owner AS owner FROM relates_to WHERE label = 'buys from'").await.unwrap().take(0).unwrap();
     assert_eq!(rel, vec![json!({"owner": app.user.id.to_string()})], "the relation they wrote in the shared space is reassigned, not deleted");
     let names: Vec<String> = db.test_raw().query("SELECT VALUE name FROM person WHERE vault = $v").bind(("v", rec(&team))).await.unwrap().take(0).unwrap();
@@ -753,9 +764,11 @@ async fn export_is_the_persons_covers_every_workspace_and_leaves_out_spaces_they
     let gone = call(&app.state, &app.user, "vault_create", json!({"name": "Old", "kind": "org"})).await["id"].as_str().unwrap().to_string();
     call(&app.state, &app.user, "vault_invite", json!({"vault_id": gone, "email": erin.email})).await;
     call(&app.state, &erin, "vault_accept_invitation", json!({"vault_id": gone})).await;
-    call(&app.state, &erin, "memory_write", json!({"subject_name": "Secret project", "subject_kind": "organisation", "vault_id": gone, "text": "from a space erin left"})).await;
+    let secret = call(&app.state, &erin, "memory_write", json!({"subject_name": "Secret project", "subject_kind": "organisation", "vault_id": gone, "text": "from a space erin left"})).await["memory"]["id"].clone();
+    call(&app.state, &erin, "answer_save", json!({"question": "What is the secret project?", "answer": "answer from a space erin left", "memory_ids": [secret], "vault_id": gone})).await;
     call(&app.state, &erin, "vault_leave", json!({"vault_id": gone})).await;
-    call(&app.state, &erin, "memory_write", json!({"subject_name": "Me", "subject_kind": "person", "text": "personal fact"})).await;
+    let mine = call(&app.state, &erin, "memory_write", json!({"subject_name": "Me", "subject_kind": "person", "text": "personal fact"})).await["memory"]["id"].clone();
+    call(&app.state, &erin, "answer_save", json!({"question": "What does erin keep to herself?", "answer": "personal answer", "memory_ids": [mine]})).await;
     call(&app.state, &erin, "document_upload", json!({"filename": "cv.md", "text": "my cv"})).await;
     let db = common::org_db(&app.state, &erin).await;
     let (s, b) = req(&app.router, "POST", "/api/chat/threads", Some(json!({"title": "t"})), Some(&token), None).await;
@@ -820,7 +833,10 @@ async fn export_is_the_persons_covers_every_workspace_and_leaves_out_spaces_they
     for want in ["account", "spaces", "entities", "memories", "relations", "skills", "documents", "synced_records", "chat", "tool_log", "sources", "recordings", "api_tokens", "sessions", "connected_apps", "audit_events", "usage"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    assert!(names.contains(&"entity_heat"), "{names:?}");
+    assert!(names.contains(&"entity_heat") && names.contains(&"saved_answers"), "{names:?}");
+    // the answers they saved in spaces they can still read (#274); the space they left is left out
+    let answers = read(&format!("{home}/saved_answers.json"));
+    assert!(answers.contains("personal answer") && !answers.contains("answer from a space erin left"), "{answers}");
     // their own heat in spaces they can read (#275); the space they left took its rows with it
     let heat: Vec<Value> = serde_json::from_str(&read(&format!("{home}/entity_heat.json"))).unwrap();
     assert!(!heat.is_empty() && heat.iter().all(|h| h["vault"] != gone.as_str()) && heat.iter().all(|h| h["score"].as_f64().unwrap() > 0.0), "{heat:?}");
@@ -865,7 +881,7 @@ async fn export_is_the_persons_covers_every_workspace_and_leaves_out_spaces_they
     let text = String::from_utf8_lossy(&zip).to_string();
     assert!(text.contains("erin wrote this"), "what they wrote in the workspace's shared spaces");
     // ("Secret project" is something they wrote in this workspace's shared space "Old": the workspace's, so included)
-    for private in ["personal fact", "hello", "written in the second workspace", "my cv"] {
+    for private in ["personal fact", "personal answer", "hello", "written in the second workspace", "my cv"] {
         assert!(!text.contains(private), "{private} is not the workspace's to export");
     }
     assert_eq!(req(&app.router, "GET", &format!("/api/export/subject/{by_admin}"), None, None, Some(&cookie)).await.0, 404, "the workspace's export is the admin's");

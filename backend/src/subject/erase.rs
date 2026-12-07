@@ -559,6 +559,10 @@ async fn org_check(state: &OrgState, subject: &RecordId, o: &OrgWork, work: &Wor
         let n: Option<i64> = crate::store::heat::RESIDUE.on(&state.db).bind(("u", subject.clone())).bind(("solo", o.solo.iter().filter_map(|v| crate::rid::parse(v).ok()).collect::<Vec<_>>())).await?.take(0)?;
         check.insert("entity_heat".into(), json!(n.unwrap_or(0)));
     }
+    if crate::answers::enabled(&state.db) {
+        let n: Option<i64> = crate::store::answers::RESIDUE.on(&state.db).bind(("u", subject.clone())).bind(("solo", o.solo.iter().filter_map(|v| crate::rid::parse(v).ok()).collect::<Vec<_>>())).await?.take(0)?;
+        check.insert("saved_answer".into(), json!(n.unwrap_or(0)));
+    }
     if o.close {
         check.insert("closed_workspace_rows".into(), json!(count_all_rows(&state.db).await?));
     }
@@ -614,6 +618,12 @@ async fn erase_in_org(state: &OrgState, subject: &RecordId, o: &OrgWork, actors:
         let gone: Vec<Value> = crate::tx::with_retry(|| async { crate::store::heat::ERASE.on(db).bind(("u", subject.clone())).bind(("solo", solo.clone())).await }).await?.take(0)?;
         counts.insert("heat_rows".into(), gone.len() as i64);
     }
+    // the answers they saved, and every saved answer in the spaces going (#274); answers other people saved
+    // that cite what is erased go stale on their own (the database event), and their text is scrubbed below
+    if crate::answers::enabled(db) {
+        let gone: Vec<Value> = crate::tx::with_retry(|| async { crate::store::answers::ERASE.on(db).bind(("u", subject.clone())).bind(("solo", solo.clone())).await }).await?.take(0)?;
+        counts.insert("saved_answers".into(), gone.len() as i64);
+    }
     if !solo.is_empty() {
         let mut res = crate::tx::with_retry(|| async { q::ERASE_SPACES.on(db).bind(("solo", solo.clone())).await }).await?;
         add_counts(&mut counts, &res.take::<Option<Value>>(q::ERASE_SPACES.slot)?.unwrap_or_default());
@@ -624,6 +634,10 @@ async fn erase_in_org(state: &OrgState, subject: &RecordId, o: &OrgWork, actors:
     let targets: Vec<Value> = q::SCRUB_TARGETS.on(db).bind(("email_lc", email_lc.to_string())).await?.take::<Vec<Value>>(0)?;
     let mut res = q::SCRUB_EMAIL.on(db).bind(("email_re", email_re.to_string())).bind(("email_lc", email_lc.to_string())).bind(("kept", kept)).await?;
     counts.insert("email_scrubbed".into(), res.take::<Option<i64>>(q::SCRUB_EMAIL.slot)?.unwrap_or(0));
+    if crate::answers::enabled(db) {
+        let scrubbed: Vec<RecordId> = crate::tx::with_retry(|| async { crate::store::answers::SCRUB_EMAIL.on(db).bind(("email_re", email_re.to_string())).bind(("email_lc", email_lc.to_string())).await }).await?.take(0)?;
+        *counts.entry("email_scrubbed".into()).or_insert(0) += scrubbed.len() as i64;
+    }
     let mut updated: BTreeMap<String, Vec<(&'static str, &'static str, RecordId)>> = BTreeMap::new();
     for it in &targets {
         let (Some(id), Some(vault)) = (it.get("id").and_then(Value::as_str), it.get("vault").and_then(Value::as_str)) else { continue };
@@ -681,7 +695,7 @@ async fn erase_in_org(state: &OrgState, subject: &RecordId, o: &OrgWork, actors:
     for vault in &solo {
         let audience = crate::changes::audience(db, vault).await;
         crate::tx::with_retry(|| async {
-            let delete = if crate::heat::enabled(db) { &crate::store::vaults::DELETE_VAULT_HEAT } else { &crate::store::vaults::DELETE_VAULT };
+            let delete = crate::store::vaults::delete_vault_for(db.schema_version());
             delete.on(db).bind(("vault", vault.clone())).bind(("counter", crate::changes::counter(vault))).await?.check()
         })
         .await?;
@@ -700,6 +714,16 @@ async fn erase_in_org(state: &OrgState, subject: &RecordId, o: &OrgWork, actors:
     Ok(json!(counts))
 }
 
+/// Whether this database's schema has `table` (a table added after the first tenant schema is missing on
+/// an org one schema behind it).
+fn table_exists(db: &crate::pool::OrgDb, table: &str) -> bool {
+    match table {
+        "entity_heat" => crate::heat::enabled(db),
+        "saved_answer" => crate::answers::enabled(db),
+        _ => true,
+    }
+}
+
 /// Rows left in every org table (a closed workspace must have none).
 pub async fn count_all_rows(db: &crate::pool::OrgDb) -> Result<i64, AppError> {
     #[derive(Deserialize, SurrealValue)]
@@ -709,7 +733,7 @@ pub async fn count_all_rows(db: &crate::pool::OrgDb) -> Result<i64, AppError> {
         count: i64,
     }
     let mut rows = 0i64;
-    for t in crate::store::TENANT_TABLES.iter().filter(|t| **t != "entity_heat" || crate::heat::enabled(db)) {
+    for t in crate::store::TENANT_TABLES.iter().filter(|t| table_exists(db, t)) {
         let n: Vec<N> = crate::store::dynamic(db, "subject.closed_org_count", format!("SELECT count() FROM {t}{} GROUP ALL", kept_where(t))).await?.take(0)?;
         rows += n.first().map_or(0, |n| n.count);
     }
@@ -720,7 +744,7 @@ pub async fn count_all_rows(db: &crate::pool::OrgDb) -> Result<i64, AppError> {
 /// reviews and their decisions: tenant 0044 freezes them (any update or delete is refused), so they stay
 /// in the closed database, as the access-control record they are, until an operator drops it.
 pub async fn empty_all_tables(db: &crate::pool::OrgDb) -> Result<(), AppError> {
-    for t in crate::store::TENANT_TABLES.iter().filter(|t| **t != "entity_heat" || crate::heat::enabled(db)) {
+    for t in crate::store::TENANT_TABLES.iter().filter(|t| table_exists(db, t)) {
         crate::store::dynamic(db, "subject.closed_org_delete", format!("DELETE {t}{} RETURN NONE", kept_where(t))).await?.check()?;
     }
     Ok(())

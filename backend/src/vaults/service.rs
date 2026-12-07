@@ -456,7 +456,7 @@ async fn delete_vault_inner(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId)
     // read before the memberships go, so everyone who had it hears it is gone
     let audience = crate::changes::audience(db, vault_id).await;
     crate::documents::purge_vault_documents(db, vault_id).await?;
-    let delete = if crate::heat::enabled(db) { &store::vaults::DELETE_VAULT_HEAT } else { &store::vaults::DELETE_VAULT };
+    let delete = store::vaults::delete_vault_for(db.schema_version());
     with_retry(|| async {
         delete.on(db)
             .bind(("vault", vault_id.clone()))

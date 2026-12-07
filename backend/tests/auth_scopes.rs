@@ -171,6 +171,26 @@ async fn tool_scopes_hold_over_rest_and_mcp() {
     assert!((is_error, v["code"].as_str()) == (true, Some("auth.scope")), "{v}");
     let (status, _, body) = send(&app.router, "POST", "/api/tools/entity_relate", Some(link), &bearer(&write)).await;
     assert_eq!((status, body["label"].as_str()), (StatusCode::OK, Some("works_at")), "{body}");
+
+    // saved answers (#274): saving and deleting need memory:write on REST and MCP; the list only memory:read
+    let fact = app.tool("memory_write", json!({"subject_name": "Ann", "subject_kind": "person", "text": "Ann renews in June"})).await["memory"]["id"].clone();
+    let save = json!({"question": "When does Ann renew?", "answer": "June.", "memory_ids": [fact]});
+    let (status, _, body) = send(&app.router, "POST", "/api/tools/answer_save", Some(save.clone()), &bearer(&read)).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("auth.scope")), "{body}");
+    let (is_error, v) = mcp_call(&app, &read, "answer_save", save.clone()).await;
+    assert!((is_error, v["code"].as_str()) == (true, Some("auth.scope")), "{v}");
+    let (status, _, body) = send(&app.router, "POST", "/api/tools/answer_save", Some(save), &bearer(&write)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (answer, vault) = (body["id"].as_str().unwrap().to_string(), body["vault"].as_str().unwrap().replace(':', "%3A"));
+    let (status, _, body) = send(&app.router, "GET", &format!("/api/answers?vault_id={vault}"), None, &bearer(&read)).await;
+    assert_eq!((status, body["results"].as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{body}");
+    let path = format!("/api/answers/{}", answer.replace(':', "%3A"));
+    let (status, _, body) = send(&app.router, "DELETE", &path, None, &bearer(&read)).await;
+    assert_eq!((status, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("auth.scope")), "{body}");
+    let (is_error, v) = mcp_call(&app, &read, "answer_delete", json!({"answer_id": answer})).await;
+    assert!((is_error, v["code"].as_str()) == (true, Some("auth.scope")), "{v}");
+    let (status, _, body) = send(&app.router, "DELETE", &path, None, &bearer(&write)).await;
+    assert_eq!((status, body["deleted"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
 }
 
 #[tokio::test]

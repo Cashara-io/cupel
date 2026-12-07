@@ -42,6 +42,14 @@ pub async fn recall_tool(
     let recalled =
         recall::recall_with(db, settings, owner, query, time_range_tuple(time_range)?, limit, max_tokens, types, vault_ids, history, personalise).await?;
     let mut out = json!({ "results": recalled.items });
+    // saved answers (#274) ride beside the facts in a field of their own: matched on the question only,
+    // never mixed into `results`, and the field is absent when there are none so a client that ignores
+    // it sees the same shape
+    let saved = crate::answers::matching(db, &recalled.searched, &recalled.space_names, query).await;
+    if !saved.is_empty() {
+        out["saved_answers"] = json!(saved);
+        out["saved_answers_note"] = json!(crate::answers::RECALL_NOTE);
+    }
     // only when the search could not finish, so a client that ignores it sees the same shape
     if !recalled.incomplete.is_empty() {
         out["incomplete"] = json!(recalled.incomplete);

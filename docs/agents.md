@@ -226,12 +226,14 @@ No. The connected agent is the model.
 | Tool | Does |
 |---|---|
 | `docs` | Read these docs. No args lists them, `topic` reads one |
-| `recall` | Best memories and records for a question, within a token budget. Entities you open, write about and link rank a little higher for you (at most 20%); `personalise: false` ranks without that for one call, and the Settings switch "Rank what I use higher" turns it off for good |
+| `recall` | Best memories and records for a question, within a token budget. Entities you open, write about and link rank a little higher for you (at most 20%); `personalise: false` ranks without that for one call, and the Settings switch "Rank what I use higher" turns it off for good. When a saved answer's question matches, the reply also has `saved_answers` (at most 3, with a `saved_answers_note`): kept answers, never facts and never evidence |
 | `reflect` | Cited answer from recalled memories (or the memories, without a key); takes `personalise` like `recall` |
 | `search` / `get` / `list` / `links` | Raw synced records from connectors |
 | `memory_write` | Remember a fact (`world`, `experience`) or set an entity's `observation` |
 | `memory_write_batch` | Remember up to 100 facts in one call, one result per fact; for imports |
 | `memory_update` / `memory_delete` | Edit or delete one memory |
+| `answer_save` | Keep an answer with the memories it rests on (`question`, `answer`, `memory_ids`, optional `vault_id`). At least one citation, and every cited memory must be in the target space, or nothing is saved. A saved answer is its own record: never a memory, never evidence, never read by `reflect`, supersede or consolidation. `recall` returns the ones whose question matches, in `saved_answers`. It goes stale, and recall stops returning it, when a memory it cites is deleted or its text, subject, space, type, status, dates or source changes. Needs `memory:write`; the in-app chat model is not offered it |
+| `answer_delete` | Delete one saved answer by id. Any member who can write to the space can |
 | `entities_search` / `entities_get` / `entities_graph` | Find and read people, orgs, places, code and custom kinds |
 | `entities_neighbourhood` | The entities within 1 to 3 relations of one entity, both directions, with their latest facts and the review of each link type between them; for working out what a change affects. At most 150 entities and 600 relations (`truncated` says when more were in reach) |
 | `show_view` | Show your answer as a view: `impact` (what a change affects, each entity with its path of relations and why), `subgraph` (how entities connect), `metric` (an approved metric's number, which the server runs again) or `scenario` (a what-if, which the server runs again). Every id is checked; returns the view with names filled in plus a plain-text version |
@@ -664,6 +666,7 @@ Every tool that changes a vault has a matching action in the web app, except whe
 | `vault_transfer_ownership` | A space's panel: **Hand over this space** (owners), or the hand-over icon on a member |
 | `vault_invitations` / `vault_accept_invitation` / `vault_decline_invitation` | Memory spaces page: **Join**, or the decline button next to it |
 | `memory_write` / `memory_update` / `memory_delete` | People & topics: a person or topic's panel (**Add memory**, the pencil to edit, the cross to delete) |
+| `answer_delete` | Memory spaces page, a space's panel: **Saved answers** lists them (stale ones marked) with a delete on each. `answer_save` has no button: only an agent that names the memories it rests on can save one |
 | `entity_update` / `entity_merge` / `entity_delete` | People & topics: a person or topic's panel |
 | `consolidate_observations` | People & topics: **Tidy up** in a person or topic's panel (one at a time; needs an AI model) |
 | `document_*` | Documents page |

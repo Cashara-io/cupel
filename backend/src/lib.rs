@@ -16,6 +16,7 @@ pub mod entities;
 pub mod error;
 pub mod extensions;
 pub mod gate;
+pub mod answers;
 pub mod heat;
 pub mod integrity;
 pub mod invitations;
@@ -92,6 +93,7 @@ pub fn app_with(state: AppState, limits: ratelimit::RateConfig) -> axum::Router 
         .merge(routers::recovery::router())
         .merge(routers::chat::router())
         .merge(routers::settings::router())
+        .merge(routers::answers::router())
         .merge(routers::audit::router())
         .merge(routers::admin::router())
         .merge(routers::audit_chain::router())

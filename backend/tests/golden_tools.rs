@@ -309,6 +309,13 @@ async fn goldens() {
         "affected": [{"entity_id": file_id, "path": [part_of], "why": "It is part of the repository."}],
     }))).await;
 
+    // -- saved answers (#274; last, so their ids change no snapshot above): kept with the fact it cites,
+    // returned by recall in a field of its own --
+    let noted = g.app.tool("memory_write", json!({"subject_name": "Priya", "subject_kind": "person", "text": "Priya drinks rooibos"})).await;
+    let saved = Box::pin(g.snap("answer_save", "answer_save", json!({"question": "What does Priya drink?", "answer": "Priya drinks rooibos.", "memory_ids": [s(&noted, "/memory/id")]}))).await;
+    Box::pin(g.snap("recall__saved_answers", "recall", json!({"query": "what does Priya drink"}))).await;
+    Box::pin(g.snap("answer_delete", "answer_delete", json!({"answer_id": s(&saved, "/id")}))).await;
+
     let registered: BTreeSet<String> = registry::all_tools().keys().map(|k| k.to_string()).collect();
     let missing: Vec<_> = registered.difference(&g.covered).collect();
     let extra: Vec<_> = g.covered.difference(&registered).collect();

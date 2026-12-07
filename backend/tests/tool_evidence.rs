@@ -139,6 +139,8 @@ async fn seeded_success_contract_covers_every_registered_tool() {
     let other = second["entity"]["id"].clone();
     let memory = first["memory"]["id"].clone();
     success(app.tool("entity_relate", json!({"from_id":entity,"to_id":other,"label":"knows"})).await);
+    // Matches the recall case below, which must not count a saved answer's text as evidence.
+    let kept = success(app.tool("answer_save", json!({"question":"Fixture sample999777","answer":"sample999777","memory_ids":[memory]})).await);
     let vault = success(app.tool("ontology_get", json!({})).await)["vault"].clone();
     success(app.tool("ontology_propose", json!({
         "properties":[{"kind":"person","name":"score","datatype":"number"}],
@@ -176,6 +178,8 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("search", json!({"query":"Fixture","mode":"keyword","sources":["fixture","sample999777"]}), "/results/0/title", json!("Stored fixture")),
         ("recall", json!({"query":"Fixture sample999777"}), "/results/0/text", json!("Fixture has 42 points")),
         ("reflect", json!({"query":"Fixture sample999777"}), "/mode", json!("recall_only")),
+        ("answer_save", json!({"question":"sample999777","answer":"sample999777","memory_ids":[memory]}), "/id", json!("<server-id>")),
+        ("answer_delete", json!({"answer_id":kept["id"]}), "/deleted", json!(true)),
         ("entities_search", json!({"query":"","limit":999777}), "/total", json!(2)),
         ("entities_get", json!({"id":entity}), "/properties/0/value", json!(42.0)),
         ("entities_graph", json!({"kinds":["person","sample999777"]}), "/nodes/0/kind", json!("person")),
@@ -234,7 +238,10 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         if name == "code_entity_upsert" {
             success(app.tool(name, json!({"kind":"repository","name":"Fixture repository"})).await);
         }
-        receipt(&app, name, args, pointer, expected).await;
+        let out = receipt(&app, name, args, pointer, expected).await;
+        if name == "recall" {
+            assert_eq!(out["saved_answers"][0]["answer"], "sample999777", "recall: the saved answer was not returned");
+        }
         covered.insert(name);
     }
     // Membership tools require an actual invited user. They stay local to this fresh control DB.

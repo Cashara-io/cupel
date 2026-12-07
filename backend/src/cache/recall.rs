@@ -147,6 +147,10 @@ fn arm_label(name: &str) -> &'static str {
 pub struct Recalled {
     pub items: Vec<RecallItem>,
     pub incomplete: Vec<String>,
+    /// The spaces this recall searched (ids) and their names, for what a caller returns alongside the
+    /// facts from the same spaces.
+    pub searched: Vec<RecordId>,
+    pub space_names: HashMap<String, String>,
 }
 /// Graph arm bounds: index hits kept per (kind, name/alias), how many
 /// matched entities it follows, and the query phrases it looks names up by
@@ -1202,7 +1206,7 @@ pub async fn recall_with(
 
     let rrf = fuse(&arms, &coverage);
     if rrf.is_empty() {
-        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec() });
+        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() });
     }
 
     // Hydrate each candidate in the vault it came from; authorization is re-checked there.
@@ -1287,7 +1291,7 @@ pub async fn recall_with(
         Some(budget) => fit_budget(scored, budget),
         None => scored,
     };
-    Ok(Recalled { items, incomplete: notes.into_vec() })
+    Ok(Recalled { items, incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() })
 }
 
 /// The caller's decayed heat for the entities the candidates are about, in one query: the third boost

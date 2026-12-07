@@ -93,6 +93,24 @@ pub const DELETE_VAULT_HEAT: Stmt = Stmt::new(
     "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE entity_heat WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
 );
 
+/// [`DELETE_VAULT_HEAT`] on a database with `saved_answer` (tenant 0050): the space's saved answers go in the same transaction.
+pub const DELETE_VAULT_ANSWERS: Stmt = Stmt::new(
+    "vaults.delete_vault_answers",
+    "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE entity_heat WHERE vault = $vault; DELETE saved_answer WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
+);
+
+/// The statement that deletes a space on a database at tenant schema `version`: each newer table a space
+/// owns rows in adds its cleanup to the same transaction (a database without the table has none to clean).
+pub fn delete_vault_for(version: i64) -> &'static Stmt {
+    if version >= crate::answers::SCHEMA_VERSION {
+        &DELETE_VAULT_ANSWERS
+    } else if version >= crate::heat::SCHEMA_VERSION {
+        &DELETE_VAULT_HEAT
+    } else {
+        &DELETE_VAULT
+    }
+}
+
 pub const INVITE: Stmt = Stmt::new(
     "vaults.invite",
     r#"CREATE vault_member SET vault = $vault, user = $user, role = $role, status = "pending" RETURN AFTER"#,
@@ -256,6 +274,7 @@ pub const ALL: &[&Stmt] = &[
     &RENAME,
     &DELETE_VAULT,
     &DELETE_VAULT_HEAT,
+    &DELETE_VAULT_ANSWERS,
     &INVITE,
     &LIST_MEMBERS,
     &LIST_INVITATIONS,

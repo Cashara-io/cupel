@@ -14,6 +14,7 @@ import Tooltip from "@/components/bits/Tooltip";
 import TransferOwnershipPanel from "@/components/live/TransferOwnershipPanel";
 import PeerSharing from "@/components/PeerSharing";
 import OntologySection from "./OntologySection";
+import SavedAnswers from "./SavedAnswers";
 import type { Vault, VaultRole } from "@/lib/types";
 import {
   useCloneVault,
@@ -395,6 +396,8 @@ export default function SpaceDetail({
       )}
 
       <OntologySection vault={vault} />
+
+      <SavedAnswers vaultId={vault.id} vaultName={vault.name} />
 
       <PeerSharing vault={vault} />
 

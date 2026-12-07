@@ -1479,6 +1479,55 @@ expression: info(&db).await
       "kind": {
         "kind": "NORMAL"
       },
+      "name": "saved_answer",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "author"
+          ],
+          "index": "",
+          "name": "saved_answer_author_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "cited.*"
+          ],
+          "index": "",
+          "name": "saved_answer_cited_idx",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "question"
+          ],
+          "index": "FULLTEXT ANALYZER cache_text_analyzer BM25(1.2,0.75)",
+          "name": "saved_answer_question_fts",
+          "table": "saved_answer"
+        },
+        {
+          "cols": [
+            "vault",
+            "created_at"
+          ],
+          "index": "",
+          "name": "saved_answer_vault_idx",
+          "table": "saved_answer"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
       "name": "secret_provider",
       "permissions": {
         "create": false,

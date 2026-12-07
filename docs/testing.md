@@ -103,6 +103,8 @@ Control migration 0009 (two-step verification) adds `mfa_recovery_code`, `mfa_ch
 
 Tenant migration 0049 (per-person heat, `entity_heat`) is in `UPDATE_PATH_NEW_TABLES` but left out of both exact count comparisons (`UPDATE_PATH_HEAT_TABLES`, dropped by `no_chain`), because the script's own `entities_get` reads add heat. It has two checks of its own: the table exists in every org database, and every row names an existing entity and a user who is an active member of its space (the query is proved against orphans in `backend/tests/heat.rs`).
 
+Tenant migration 0050 (saved answers, `saved_answer`) is in `UPDATE_PATH_NEW_TABLES`: the update must add it to every org database, and it holds no rows, because the seed saves no answer.
+
 Control migration 0010 and tenant migration 0044 (the audit chain, [audit-chain.md](audit-chain.md)) add `audit_head` and `audit_checkpoint` to the control database and `access_review` and `access_review_decision` to every org database. The access-review tables are in `UPDATE_PATH_NEW_TABLES` and must be new and empty after an update. The chain tables are not compared by count (`UPDATE_PATH_CHAIN_TABLES`). They follow `audit_event`: a ledger gets its head and genesis checkpoint when its first event after the update is sealed (for example the redaction backfill's `redact.backfill`), and the head moves with every later event. The update path checks what must hold instead (`chain_consistent`, `chain_events` and `legacy_events` in the script):
 - everything written since the update is sealed;
 - every head is its ledger's newest sealed event, with exactly one genesis checkpoint per ledger;

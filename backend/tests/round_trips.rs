@@ -72,7 +72,8 @@ async fn round_trips_per_request() {
     let ceilings = [
         ("tools/list", 0),
         // + 1: the caller's heat for the candidate entities, one read in one round trip, none when their setting is off (#275)
-        ("recall", 8),
+        // + 1: whether any live saved answer exists in the searched spaces; the term search only runs when one does (#274)
+        ("recall", 9),
         ("entities_search", 3),
         ("entities_search fact", 3),
         ("search", 4), // + the vault membership lookup since search covers several vaults (#93)

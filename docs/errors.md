@@ -70,6 +70,7 @@ The `ErrorCode` enum is in `backend/src/error.rs`. A unit test fails if a code i
 | `vault.forbidden` | 403 | You are not a member, or not an owner, of the vault (or of both entities' vaults). Also the default for a bare 403. | `vaults/service.rs`, `entities/service.rs` |
 | `vault.name_taken` | 409 | Creating or renaming a vault to a name you already have on another vault (compared case-insensitively, among the vaults you belong to). | `vaults/service.rs` |
 | `entity.not_found` | 404 | Entity id unknown or not visible to you. | `routers/entities.rs`, `tools/registry.rs` |
+| `answer.not_found` | 404 | Saved answer id unknown, or in a space you cannot write to (the same error for both). | `routers/answers.rs`, `answers.rs` |
 | `memory.not_found` | 404 | Memory id unknown or not visible to you. | `routers/entities.rs`, `tools/registry.rs` |
 | `chat.thread_not_found` | 404 | Chat thread id unknown or not yours. | `routers/chat.rs` |
 | `connector.not_found` | 404 | Unknown connector kind. | `routers/connectors.rs` |
