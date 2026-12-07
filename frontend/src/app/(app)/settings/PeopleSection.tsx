@@ -18,6 +18,7 @@ import { OrgRowActions, PersonApps, orgRoleLabel } from "./OrgPersonActions";
 const LOCKED: Record<string, string> = {
   creator: "This account set up the workspace, so it is always an admin.",
   operator: "The server's settings list this account as an admin. Change it there.",
+  group: "A group in your sign-in provider makes this person an admin. Remove them from the group there; they lose it the next time they sign in.",
 };
 
 const SIGNUP_DOCS = "https://github.com/Cashara-io/cupel/blob/main/docs/deployment.md#2-env-vars-that-need-real-values";

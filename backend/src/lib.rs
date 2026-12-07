@@ -29,6 +29,7 @@ pub mod migrate;
 pub mod models_user;
 pub mod oauth;
 pub mod oidc;
+pub mod oidc_groups;
 pub mod operator;
 pub mod ontology;
 pub mod openapi;

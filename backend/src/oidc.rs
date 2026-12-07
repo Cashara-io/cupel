@@ -66,6 +66,19 @@ pub struct OidcConfig {
     /// proof). Nothing else: linking, starting fresh, operator addresses and the allowlist always need the
     /// claim. A claim sent as false is never overridden. Off by default.
     pub invite_accept_unverified_email: bool,
+    /// `OIDC_GROUPS_CLAIM`: the name of the ID token (or userinfo) claim that lists the person's groups.
+    /// Default `groups`. A top-level claim name; nested claims are not read.
+    pub groups_claim: String,
+    /// `OIDC_ADMIN_GROUPS`: comma-separated provider groups whose members are instance admins. Empty (the
+    /// default) means groups never decide who is an admin. Matching is exact and case-sensitive.
+    pub admin_groups: Vec<String>,
+}
+
+impl OidcConfig {
+    /// Whether any setting needs the person's groups at sign-in. Off, no group claim is read or asked for.
+    pub fn groups_wanted(&self) -> bool {
+        !self.admin_groups.is_empty()
+    }
 }
 
 impl std::fmt::Debug for OidcConfig {
@@ -76,6 +89,8 @@ impl std::fmt::Debug for OidcConfig {
             .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
             .field("scopes", &self.scopes)
             .field("invite_accept_unverified_email", &self.invite_accept_unverified_email)
+            .field("groups_claim", &self.groups_claim)
+            .field("admin_groups", &self.admin_groups)
             .field("provider_name", &self.provider_name)
             .field("require_mfa_claim", &self.require_mfa_claim)
             .field("mfa_acr", &self.mfa_acr)
@@ -109,6 +124,9 @@ impl AuthConfig {
             if var("OIDC_ISSUER").is_some() {
                 tracing::warn!("OIDC_ISSUER is set but AUTH_MODE=password: OIDC sign-in is off. Set AUTH_MODE=both or oidc to use it.");
             }
+            if var("OIDC_ADMIN_GROUPS").is_some() {
+                tracing::warn!("OIDC_ADMIN_GROUPS is set but AUTH_MODE=password: no provider sign-in happens, so groups decide nothing.");
+            }
             return Ok(AuthConfig { mode, oidc: None });
         }
         let need = |k: &str| var(k).ok_or_else(|| format!("AUTH_MODE={} needs {k}", mode.as_str()));
@@ -117,7 +135,23 @@ impl AuthConfig {
         if !endpoint_ok(&issuer) {
             return Err("OIDC_ISSUER must be an https URL (http only for localhost)".into());
         }
-        let scopes = var("OIDC_SCOPES").unwrap_or_else(|| "openid email profile".into());
+        let groups_claim = var("OIDC_GROUPS_CLAIM").unwrap_or_else(|| "groups".into());
+        let admin_groups = match var("OIDC_ADMIN_GROUPS") {
+            None => Vec::new(),
+            Some(list) => parse_group_list("OIDC_ADMIN_GROUPS", &list)?,
+        };
+        // `groups` joins the default scopes only when a setting needs the groups. An explicit OIDC_SCOPES is the
+        // operator's word and is used as written (some providers refuse a scope they do not know).
+        let scopes = match var("OIDC_SCOPES") {
+            Some(s) => {
+                if !admin_groups.is_empty() && !s.split_whitespace().any(|x| x == "groups") {
+                    tracing::warn!("OIDC_ADMIN_GROUPS is set and OIDC_SCOPES is explicit without `groups`: the provider only sends the groups claim if it does so for these scopes.");
+                }
+                s
+            }
+            None if !admin_groups.is_empty() => "openid email profile groups".into(),
+            None => "openid email profile".into(),
+        };
         let provider_name = var("OIDC_PROVIDER_NAME").unwrap_or_else(|| "single sign-on".into());
         Ok(AuthConfig {
             mode,
@@ -134,8 +168,69 @@ impl AuthConfig {
                 },
                 mfa_acr: var("OIDC_MFA_ACR").map(|v| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
                 invite_accept_unverified_email: var("OIDC_INVITE_ACCEPT_UNVERIFIED_EMAIL").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes")),
+                groups_claim,
+                admin_groups,
             }),
         })
+    }
+}
+
+/// A comma-separated list of provider group names: each trimmed, empty entries dropped. A setting that names
+/// no group at all, or a group longer than any provider sends, is an error: a mistyped lock-down must not
+/// quietly mean "nobody".
+fn parse_group_list(key: &str, list: &str) -> Result<Vec<String>, String> {
+    let groups: Vec<String> = list.split(',').map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect();
+    if groups.is_empty() {
+        return Err(format!("{key} names no group"));
+    }
+    if let Some(long) = groups.iter().find(|g| g.chars().count() > MAX_GROUP_LEN) {
+        return Err(format!("{key} has a group name longer than {MAX_GROUP_LEN} characters: {:?}", long.chars().take(24).collect::<String>()));
+    }
+    Ok(groups)
+}
+
+/// The longest group name read from a token or accepted in a setting.
+pub const MAX_GROUP_LEN: usize = 255;
+/// The most groups read from one sign-in.
+const MAX_GROUPS: usize = 1000;
+
+/// What a sign-in's claims said about the person's groups.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum GroupsClaim {
+    /// No usable claim: not in the ID token, and userinfo (when asked) had none either. Read as "in no groups".
+    #[default]
+    Missing,
+    /// The provider says the groups are too many to send inline (Entra's `_claim_names` pointer): the person's
+    /// groups are not known, so a sign-in changes nothing that depends on them.
+    Unknown,
+    /// The groups the claim carried: a string or an array of strings; anything else in it is ignored.
+    Found(Vec<String>),
+}
+
+impl GroupsClaim {
+    /// The groups this sign-in is known to be in, or `None` when they are not known (so nothing is granted or removed).
+    pub fn known(&self) -> Option<&[String]> {
+        match self {
+            GroupsClaim::Missing => Some(&[]),
+            GroupsClaim::Unknown => None,
+            GroupsClaim::Found(g) => Some(g),
+        }
+    }
+
+    /// Reads `claim` from verified claims (an ID token's, or a userinfo answer).
+    pub fn read(claims: &serde_json::Map<String, serde_json::Value>, claim: &str) -> GroupsClaim {
+        let clean = |s: &str| (!s.is_empty() && s.chars().count() <= MAX_GROUP_LEN).then(|| s.to_string());
+        match claims.get(claim) {
+            Some(serde_json::Value::String(s)) => GroupsClaim::Found(clean(s).into_iter().collect()),
+            Some(serde_json::Value::Array(a)) => GroupsClaim::Found(a.iter().filter_map(|v| v.as_str()).filter_map(clean).take(MAX_GROUPS).collect()),
+            // a claim of any other shape names no usable group
+            Some(serde_json::Value::Null) | None => {
+                // Entra's overage: the claim is replaced by a pointer to a lookup this server does not do
+                let overage = claims.get("_claim_names").and_then(|v| v.as_object()).is_some_and(|o| o.contains_key(claim));
+                if overage { GroupsClaim::Unknown } else { GroupsClaim::Missing }
+            }
+            Some(_) => GroupsClaim::Found(Vec::new()),
+        }
     }
 }
 
@@ -213,6 +308,8 @@ pub struct Identity {
     pub amr: Vec<String>,
     /// The `acr` claim, when present.
     pub acr: Option<String>,
+    /// The groups claim (`OIDC_GROUPS_CLAIM`), read only when a setting needs it; `Missing` otherwise.
+    pub groups: GroupsClaim,
 }
 
 impl Identity {
@@ -442,6 +539,9 @@ impl Client {
             amr: Option<serde_json::Value>,
             #[serde(default)]
             acr: Option<serde_json::Value>,
+            /// every other claim, for the groups claim (whose name is a setting)
+            #[serde(flatten)]
+            rest: serde_json::Map<String, serde_json::Value>,
         }
         let mut last = None;
         let mut claims = None;
@@ -491,21 +591,35 @@ impl Client {
             email_verified_absent: c.email_verified.is_none(),
             amr,
             acr,
+            groups: if cfg.groups_wanted() { GroupsClaim::read(&c.rest, &cfg.groups_claim) } else { GroupsClaim::Missing },
         })
     }
 
-    /// The userinfo claims, for a provider whose ID token carries no email. The subject must match the verified one.
-    /// The second value is the `email_verified` claim: `None` when the provider sent none.
-    pub async fn userinfo(&self, disc: &Discovery, access_token: &str, subject: &str) -> Option<(Option<String>, Option<bool>)> {
+    /// The userinfo claims, for a provider whose ID token carries no email or no groups. The subject must match the
+    /// verified one; `None` when the endpoint is missing, unreachable or answers for another subject.
+    pub async fn userinfo(&self, disc: &Discovery, access_token: &str, subject: &str, groups_claim: &str) -> Option<UserInfo> {
         let url = disc.userinfo_endpoint.as_deref()?;
         let resp = self.http.get(url).bearer_auth(access_token).header("accept", "application/json").send().await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
         let v: serde_json::Value = serde_json::from_slice(&read_capped(resp).await.ok()?).ok()?;
-        (v.get("sub").and_then(|s| s.as_str()) == Some(subject))
-            .then(|| (v.get("email").and_then(|e| e.as_str()).map(String::from), v.get("email_verified").filter(|c| !c.is_null()).map(truthy)))
+        (v.get("sub").and_then(|s| s.as_str()) == Some(subject)).then(|| UserInfo {
+            email: v.get("email").and_then(|e| e.as_str()).map(String::from),
+            // `None` when the provider sent none
+            email_verified: v.get("email_verified").filter(|c| !c.is_null()).map(truthy),
+            groups: v.as_object().map_or(GroupsClaim::Missing, |o| GroupsClaim::read(o, groups_claim)),
+        })
     }
+}
+
+/// What the userinfo endpoint said about the person who just signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserInfo {
+    pub email: Option<String>,
+    /// `None` when the provider sent no `email_verified` claim.
+    pub email_verified: Option<bool>,
+    pub groups: GroupsClaim,
 }
 
 /// `email_verified` is a boolean, but some providers send the string "true".
@@ -548,6 +662,7 @@ mod tests {
             email_verified_absent: true,
             amr: amr.iter().map(|s| s.to_string()).collect(),
             acr: acr.map(String::from),
+            groups: GroupsClaim::Missing,
         };
         let gold = vec!["gold".to_string()];
         assert!(!id(&[], None).asserts_mfa(&gold));
@@ -560,6 +675,34 @@ mod tests {
         assert!(!id(&["pwd"], Some("silver")).asserts_mfa(&gold));
         assert!(id(&["pwd"], Some("gold")).asserts_mfa(&gold));
         assert!(!id(&[], Some("gold")).asserts_mfa(&[]), "no acr counts unless the operator lists it");
+    }
+
+    fn claims(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn the_groups_claim_is_read_strictly() {
+        use serde_json::json;
+        let found = |v: serde_json::Value| GroupsClaim::read(&claims(json!({ "groups": v })), "groups");
+        assert_eq!(found(json!(["a", "b"])), GroupsClaim::Found(vec!["a".into(), "b".into()]));
+        assert_eq!(found(json!("a")), GroupsClaim::Found(vec!["a".into()]), "one string is one group");
+        assert_eq!(found(json!(["a", 1, null, ["b"], {"c": 1}, true])), GroupsClaim::Found(vec!["a".into()]), "only strings count");
+        assert_eq!(found(json!("a,b")), GroupsClaim::Found(vec!["a,b".into()]), "no splitting");
+        assert_eq!(found(json!(5)), GroupsClaim::Found(vec![]));
+        assert_eq!(found(json!({"a": 1})), GroupsClaim::Found(vec![]));
+        assert_eq!(found(json!([""])), GroupsClaim::Found(vec![]), "an empty name is no group");
+        assert_eq!(found(json!(["x".repeat(MAX_GROUP_LEN + 1), "ok"])), GroupsClaim::Found(vec!["ok".into()]));
+        assert_eq!(GroupsClaim::read(&claims(json!({})), "groups"), GroupsClaim::Missing);
+        assert_eq!(GroupsClaim::read(&claims(json!({ "groups": null })), "groups"), GroupsClaim::Missing);
+        assert_eq!(GroupsClaim::read(&claims(json!({ "Groups": ["a"] })), "groups"), GroupsClaim::Missing, "the claim name is exact too");
+        // Entra's pointer for a list that is too long is not "in no groups"
+        let overage = claims(json!({ "_claim_names": { "groups": "src1" }, "_claim_sources": {} }));
+        assert_eq!(GroupsClaim::read(&overage, "groups"), GroupsClaim::Unknown);
+        assert_eq!(GroupsClaim::read(&overage, "roles"), GroupsClaim::Missing);
+        assert!(GroupsClaim::Unknown.known().is_none() && GroupsClaim::Missing.known() == Some(&[][..]));
+        let many: Vec<String> = (0..MAX_GROUPS + 50).map(|i| format!("g{i}")).collect();
+        assert!(matches!(found(json!(many)), GroupsClaim::Found(g) if g.len() == MAX_GROUPS));
     }
 
     #[test]

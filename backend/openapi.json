@@ -18999,7 +18999,7 @@
         "properties": {
           "admin": {
             "type": "string",
-            "description": "Why this person is an admin: `creator` (the first account), `operator` (listed in the server's\nadmin emails), `granted` (made an admin in the app), or empty for a member."
+            "description": "Why this person is an admin: `creator` (the first account), `operator` (listed in the server's\nadmin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave\nthe group), `granted` (made an admin in the app), or empty for a member."
           },
           "can_revoke": {
             "type": "boolean",

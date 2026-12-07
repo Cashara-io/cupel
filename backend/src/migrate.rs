@@ -84,6 +84,8 @@ pub const CONTROL_MIGRATIONS: &[(u32, &str, &str)] = &[
     (14, "org_admin_policy", include_str!("../migrations/control/0014_org_admin_policy.surql")),
     (15, "org_plan", include_str!("../migrations/control/0015_org_plan.surql")),
     (16, "ai_usage", include_str!("../migrations/control/0016_ai_usage.surql")),
+    // 17 belongs to a branch that merges with this one
+    (18, "user_admin_source", include_str!("../migrations/control/0018_user_admin_source.surql")),
 ];
 
 /// The first number missing from `list`, which must run 1, 2, 3, ... with no gap. A gap is final:

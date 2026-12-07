@@ -329,7 +329,11 @@ fn describe(action: &str, target: &str, detail: &str, ok: bool, names: &HashMap<
         },
         "org.invite_accept" => return format!("The invitation for {email} could not be accepted"),
         "org.invite_expired" => return format!("Someone used the expired invitation link for {email}"),
-        "admin.grant" => format!("Made {email} an admin"),
+        "admin.grant" => match rest_of(detail, "group") {
+            Some(groups) => format!("Made {email} an admin because they are in the sign-in provider group {groups}"),
+            None => format!("Made {email} an admin"),
+        },
+        "admin.revoke" if kv(detail, "group_left").is_some() => format!("Took admin rights away from {email} because they are no longer in an admin group of the sign-in provider"),
         "admin.revoke" => format!("Took admin rights away from {email}"),
         "user.suspend" => format!("Suspended {email}"),
         "user.restore" => format!("Restored access for {email}"),
@@ -448,6 +452,7 @@ fn why_words(detail: &str) -> Option<&'static str> {
         "mac" => Some("The share code authentication did not match"),
         "no_account" => Some("No account has that email yet"),
         "member" => Some("Already a member"),
+        "last_admin" => Some("They are the last admin, so the change was skipped"),
         "pending" => Some("Already invited, not answered yet"),
         // rows recorded before the two were told apart
         "already" => Some("Already a member, or already invited"),
@@ -624,6 +629,10 @@ pub(crate) struct PersonRow {
     #[serde(default)]
     #[surreal(default)]
     pub(crate) admin: Option<bool>,
+    /// How the `admin` flag was granted: `hand`, `group`, `both` (see `migrations/control/0018`); none on an old row.
+    #[serde(default)]
+    #[surreal(default)]
+    pub(crate) admin_source: Option<String>,
     #[serde(default)]
     #[surreal(default)]
     pub(crate) suspended_at: Option<Datetime>,
@@ -665,7 +674,8 @@ struct Person {
     /// Shared spaces this person is an active member of (their personal space not counted).
     shared_spaces: i64,
     /// Why this person is an admin: `creator` (the first account), `operator` (listed in the server's
-    /// admin emails), `granted` (made an admin in the app), or empty for a member.
+    /// admin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave
+    /// the group), `granted` (made an admin in the app), or empty for a member.
     admin: String,
     /// `admin` or `member`.
     role: String,
@@ -749,7 +759,7 @@ pub(crate) fn admin_source(row: &PersonRow, creator: Option<&RecordId>) -> &'sta
     } else if authz::stored_email_is_operator(row.email_lc.as_deref()) {
         "operator"
     } else if row.admin == Some(true) {
-        "granted"
+        if row.admin_source.as_deref() == Some("group") { "group" } else { "granted" }
     } else {
         ""
     }
@@ -757,7 +767,7 @@ pub(crate) fn admin_source(row: &PersonRow, creator: Option<&RecordId>) -> &'sta
 
 /// True when some account other than `target` is an admin and not suspended: the workspace keeps an
 /// admin after `target` loses admin rights or is suspended.
-fn another_admin_left(rows: &[PersonRow], creator: Option<&RecordId>, target: &RecordId) -> bool {
+pub(crate) fn another_admin_left(rows: &[PersonRow], creator: Option<&RecordId>, target: &RecordId) -> bool {
     rows.iter().any(|r| &r.id != target && r.suspended_at.is_none() && !admin_source(r, creator).is_empty())
 }
 
@@ -949,23 +959,39 @@ async fn set_admin(State(state): State<AppState>, user: User, Path(user_id): Pat
     let row = rows.iter().find(|r| r.id == target).expect("checked in target_of");
     let source = admin_source(row, creator.as_ref());
     let email = row.email.clone();
-    if !body.admin {
+    let layer = row.admin_source.as_deref();
+    // (the flag, how it was granted) after this change; `None` flag takes the rights away
+    let (flag, how): (Option<bool>, Option<&str>) = if !body.admin {
         match source {
             "creator" => return Err(AppError::bad_request("This is the account that set up the workspace. It is always an admin.")),
             "operator" => return Err(AppError::bad_request("The server's settings list this account as an admin, so it can't be changed here.")),
             "" => return Ok(Json(people_report(&state, &user).await?)),
+            // the provider's groups own this flag: taking it away here would be undone at their next sign-in
+            "group" => {
+                return Err(AppError::bad_request(
+                    "This person is an admin because of a group in your sign-in provider. Remove them from that group there, and they lose it at their next sign-in.",
+                ))
+            }
             _ => {}
         }
         if !another_admin_left(&rows, creator.as_ref(), &target) {
             return Err(AppError::bad_request("The workspace needs at least one admin. Make someone else an admin first."));
         }
+        // a hand grant on top of a group grant goes; the group's stays
+        if layer == Some("both") { (Some(true), Some("group")) } else { (None, None) }
+    } else if source == "group" {
+        // a hand grant on top of the group's: it survives the person leaving the group
+        (Some(true), Some("both"))
     } else if !source.is_empty() {
         return Ok(Json(people_report(&state, &user).await?));
-    }
+    } else {
+        (Some(true), Some("hand"))
+    };
     store::control::USER_SET_ADMIN
         .on(&state.control)
         .bind(("id", target.clone()))
-        .bind(("admin", body.admin.then_some(true)))
+        .bind(("admin", flag))
+        .bind(("source", how.map(str::to_string)))
         .await?
         .check()?;
     let action = if body.admin { "admin.grant" } else { "admin.revoke" };
@@ -1323,6 +1349,7 @@ mod tests {
             email_lc: None,
             created_at: None,
             admin: admin.then_some(true),
+            admin_source: None,
             suspended_at: suspended.then(Datetime::now),
             legal_hold_at: None,
             mfa: false,

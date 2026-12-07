@@ -3030,7 +3030,8 @@ export type PeopleReport = {
 export type Person = {
     /**
      * Why this person is an admin: `creator` (the first account), `operator` (listed in the server's
-     * admin emails), `granted` (made an admin in the app), or empty for a member.
+     * admin emails), `group` (their sign-in provider's groups make them one, and remove it when they leave
+     * the group), `granted` (made an admin in the app), or empty for a member.
      */
     admin: string;
     /**
