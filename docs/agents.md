@@ -226,8 +226,8 @@ No. The connected agent is the model.
 | Tool | Does |
 |---|---|
 | `docs` | Read these docs. No args lists them, `topic` reads one |
-| `recall` | Best memories and records for a question, within a token budget |
-| `reflect` | Cited answer from recalled memories (or the memories, without a key) |
+| `recall` | Best memories and records for a question, within a token budget. Entities you open, write about and link rank a little higher for you (at most 20%); `personalise: false` ranks without that for one call, and the Settings switch "Rank what I use higher" turns it off for good |
+| `reflect` | Cited answer from recalled memories (or the memories, without a key); takes `personalise` like `recall` |
 | `search` / `get` / `list` / `links` | Raw synced records from connectors |
 | `memory_write` | Remember a fact (`world`, `experience`) or set an entity's `observation` |
 | `memory_write_batch` | Remember up to 100 facts in one call, one result per fact; for imports |

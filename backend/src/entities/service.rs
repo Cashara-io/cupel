@@ -1386,8 +1386,10 @@ pub async fn delete_entity(db: &OrgDb, owner: &RecordId, entity_id: &RecordId) -
     if !accessible(db, owner, &row.vault, Action::WriteMemories).await? {
         return Ok(false);
     }
+    // its heat rows go in the same transaction, on an org whose schema has them
+    let delete = if crate::heat::enabled(db) { &q::DELETE_ENTITY_HEAT } else { &q::DELETE_ENTITY };
     with_retry(|| async {
-        q::DELETE_ENTITY
+        delete
         .on(db)
         .bind(("id", entity_id.clone()))
         .await?
@@ -1474,8 +1476,10 @@ fn loser_names(loser: &EntityRow) -> Vec<String> {
 /// `loser`, in ONE transaction (see [`q::MERGE_ENTITIES`]): any failing statement rolls all of it
 /// back, so a merge never half-happens. Retried on a commit conflict with a concurrent write.
 async fn merge_rows(db: &OrgDb, winner: &RecordId, loser: &RecordId, add_aliases: Vec<String>, target_kind: Option<String>) -> AppResult<()> {
+    // the loser's heat moves to the winner in the same transaction, on an org whose schema has it
+    let merge = if crate::heat::enabled(db) { &q::MERGE_ENTITIES_HEAT } else { &q::MERGE_ENTITIES };
     with_retry(|| async {
-        q::MERGE_ENTITIES
+        merge
             .on(db)
             .bind(("winner", winner.clone()))
             .bind(("loser", loser.clone()))

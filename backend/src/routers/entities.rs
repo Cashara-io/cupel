@@ -353,6 +353,10 @@ async fn get_entity(
     let state = state.org(&user.org).await?;
     let rid = parse_record_id(&entity_id)?;
     let entity = service::get_entity(&state.db, &state.control, &user.id, &rid).await?;
+    // opened: a use of it (here, never in `get_entity`, which the access checks of a new relation also call)
+    if entity.is_some() {
+        crate::heat::note_entity_opened(&state.db, &user.id, &rid);
+    }
     entity.map(Json).ok_or_else(|| AppError::coded(ErrorCode::EntityNotFound, "not found"))
 }
 

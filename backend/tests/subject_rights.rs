@@ -362,6 +362,17 @@ async fn erasure_removes_every_category_and_proves_it() {
     let key = alice.id.key_str();
     let needles = vec![key.clone(), "alice@example.com".to_string()];
     assert!(!rows_naming(&app.state, &db, &needles, &[]).await.is_empty(), "the seed names the person");
+    // what they write adds heat (#275); erasure removes it and the post-check counts it
+    eunomia_backend::heat::test_hooks::settle().await;
+    let heat_of = |u: RecordId| {
+        let db = db.clone();
+        async move {
+            let n: Vec<Value> = db.test_raw().query("SELECT count() AS n FROM entity_heat WHERE user = $u GROUP ALL").bind(("u", u)).await.unwrap().take(0).unwrap();
+            n.first().map_or(0, |r| r["n"].as_i64().unwrap_or(0))
+        }
+    };
+    assert!(heat_of(alice.id.clone()).await > 0, "the seed gave the person heat");
+    let others_heat = heat_of(app.user.id.clone()).await;
 
     // a wrong password changes nothing; a token cannot ask at all
     let cookie = login(&app.router, &alice.email).await;
@@ -378,6 +389,9 @@ async fn erasure_removes_every_category_and_proves_it() {
     let check = record["post_check"].as_object().unwrap();
     assert!(check.len() > 40, "the post-check covers every table: {record}");
     assert!(check.values().all(|v| v == 0), "{record}");
+    assert!(check.contains_key("entity_heat"), "the post-check counts heat: {record}");
+    assert_eq!(heat_of(alice.id.clone()).await, 0, "their heat is gone");
+    assert!(heat_of(app.user.id.clone()).await > 0 && heat_of(app.user.id.clone()).await <= others_heat, "the owner's own heat stays (less what was on erased entities)");
     assert!(record["counts"]["bucket_files"].as_i64().unwrap() >= 2, "{record}");
     assert_eq!(record["counts"]["ownership_handed_over"], 1, "{record}");
     assert!(record["counts"]["email_scrubbed"].as_i64().unwrap() >= 2, "the mixed-case mentions: {record}");
@@ -776,6 +790,7 @@ async fn export_is_the_persons_covers_every_workspace_and_leaves_out_spaces_they
     call(&app.state, &erin_there, "vault_accept_invitation", json!({"vault_id": other_vault})).await;
     call(&app.state, &erin_there, "memory_write", json!({"subject_name": "Elsewhere", "subject_kind": "organisation", "vault_id": other_vault, "text": "written in the second workspace"})).await;
 
+    eunomia_backend::heat::test_hooks::settle().await;
     // a token cannot start or download; a browser session can
     assert_eq!(req(&app.router, "POST", "/api/export/subject", None, Some(&token), None).await.0, 403);
     let (s, b) = req(&app.router, "POST", "/api/export/subject", None, None, Some(&cookie)).await;
@@ -805,6 +820,10 @@ async fn export_is_the_persons_covers_every_workspace_and_leaves_out_spaces_they
     for want in ["account", "spaces", "entities", "memories", "relations", "skills", "documents", "synced_records", "chat", "tool_log", "sources", "recordings", "api_tokens", "sessions", "connected_apps", "audit_events", "usage"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
+    assert!(names.contains(&"entity_heat"), "{names:?}");
+    // their own heat in spaces they can read (#275); the space they left took its rows with it
+    let heat: Vec<Value> = serde_json::from_str(&read(&format!("{home}/entity_heat.json"))).unwrap();
+    assert!(!heat.is_empty() && heat.iter().all(|h| h["vault"] != gone.as_str()) && heat.iter().all(|h| h["score"].as_f64().unwrap() > 0.0), "{heat:?}");
     let memories = read(&format!("{home}/memories.json"));
     assert!(memories.contains("personal fact") && memories.contains("erin wrote this"), "{memories}");
     assert!(!memories.contains("owner wrote this"), "other members' facts are theirs");

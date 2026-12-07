@@ -16,6 +16,7 @@ pub mod entities;
 pub mod error;
 pub mod extensions;
 pub mod gate;
+pub mod heat;
 pub mod integrity;
 pub mod invitations;
 pub mod org_admin;

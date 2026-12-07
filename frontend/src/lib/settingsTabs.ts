@@ -11,6 +11,7 @@ export const SETTINGS_GROUPS = [
       { id: "tokens", label: "API tokens", keywords: "key token mcp" },
       { id: "sessions", label: "Sessions", keywords: "devices sign out" },
       { id: "security", label: "Password and two-step", keywords: "password change mfa 2fa totp authenticator recovery codes security" },
+      { id: "recall", label: "Recall", keywords: "rank ranking personalise heat use order results search" },
       { id: "accessibility", label: "Accessibility", keywords: "haptic feedback vibration motion" },
       { id: "support", label: "Support", keywords: "diagnostics logs download help zip" },
       { id: "data", label: "Your data", keywords: "export download delete" },

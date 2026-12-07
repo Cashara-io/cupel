@@ -513,6 +513,47 @@ expression: info(&db).await
       "kind": {
         "kind": "NORMAL"
       },
+      "name": "entity_heat",
+      "permissions": {
+        "create": false,
+        "delete": false,
+        "select": false,
+        "update": false
+      },
+      "indexes": [
+        {
+          "cols": [
+            "entity"
+          ],
+          "index": "",
+          "name": "entity_heat_entity_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "user",
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_user_vault_idx",
+          "table": "entity_heat"
+        },
+        {
+          "cols": [
+            "vault"
+          ],
+          "index": "",
+          "name": "entity_heat_vault_idx",
+          "table": "entity_heat"
+        }
+      ]
+    },
+    {
+      "drop": false,
+      "schemafull": true,
+      "kind": {
+        "kind": "NORMAL"
+      },
       "name": "entity_property",
       "permissions": {
         "create": false,

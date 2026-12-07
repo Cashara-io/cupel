@@ -33,6 +33,8 @@ export type AppSettings = {
   /** "" = automatic (OPENAI_CHAT_MODEL, else gpt-4o-mini on OpenAI, else the endpoint's first chat model). */
   chat_model: string;
   owner_name?: string;
+  /** Rank the entities you use higher in recall, for you only (default true). */
+  personalise_ranking?: boolean;
   sync_intervals: Record<string, number>;
   /** Skip scheduled syncs while there is no internet connection (default true). */
   sync_check_connectivity: boolean;

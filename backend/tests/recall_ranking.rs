@@ -371,3 +371,37 @@ async fn exact_scan_cost() {
         println!("{name}: {} rows in {:?}", rows.len(), t.elapsed());
     }
 }
+
+/// #275: heat adds at most 20% to a hit, so an entity the caller uses a great deal still ranks below a
+/// clearly better match. Pinned with a hot entity whose only fact matches one of the query's two terms.
+#[tokio::test]
+async fn a_clearly_better_match_still_outranks_a_hot_weaker_one() {
+    let app = TestApp::new().await;
+    write(&app, "Strong Match", "organisation", "Pricing decision: the Pro plan price goes to 49 dollars", json!({})).await;
+    let weak = write(&app, "Hot Weak", "organisation", "Someone mentioned pricing at lunch", json!({})).await;
+    let weak_id = weak["entity"]["id"].as_str().unwrap().to_string();
+
+    let cold = recall(&app, json!({"query": "pricing decision"})).await;
+    assert!(texts(&cold)[0].contains("49 dollars"), "{cold:?}");
+    let weak_cold = cold.iter().find(|h| h["entity"] == weak_id.as_str()).unwrap()["score"].as_f64().unwrap();
+    assert!(weak_cold < 0.8, "the pinned case needs a clear gap (heat can add up to 20%): {weak_cold}");
+
+    // as much heat as a person could pile up on it: the factor is capped at 1.2
+    let vault: Vec<String> = app.db().await.test_raw().query("SELECT VALUE <string> vault FROM person, organisation WHERE id = $e").bind(("e", eunomia_backend::rid::parse(&weak_id).unwrap())).await.unwrap().take(0).unwrap();
+    eunomia_backend::heat::test_hooks::settle().await;
+    app.db()
+        .await
+        .test_raw()
+        .query("UPSERT entity_heat:[$u, $e] SET user = $u, entity = $e, vault = $v, score = 1000000.0, updated_at = time::now()")
+        .bind(("u", app.user.id.clone()))
+        .bind(("e", eunomia_backend::rid::parse(&weak_id).unwrap()))
+        .bind(("v", eunomia_backend::rid::parse(vault.first().unwrap_or(&weak["entity"]["vault"].as_str().unwrap_or_default().to_string())).unwrap()))
+        .await
+        .unwrap()
+        .check()
+        .unwrap();
+    let hot = recall(&app, json!({"query": "pricing decision"})).await;
+    assert!(texts(&hot)[0].contains("49 dollars"), "a hot, weaker match stays below the better one: {hot:?}");
+    let weak_hot = hot.iter().find(|h| h["entity"] == weak_id.as_str()).unwrap()["score"].as_f64().unwrap();
+    assert!(weak_hot > weak_cold, "heat did raise it ({weak_cold} -> {weak_hot})");
+}

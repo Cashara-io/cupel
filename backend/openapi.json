@@ -20828,6 +20828,7 @@
           "embedding_model",
           "chat_model",
           "owner_name",
+          "personalise_ranking",
           "sync_intervals",
           "sync_check_connectivity",
           "theme",
@@ -20866,6 +20867,10 @@
           },
           "owner_name": {
             "type": "string"
+          },
+          "personalise_ranking": {
+            "type": "boolean",
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only. Default true."
           },
           "sync_check_connectivity": {
             "type": "boolean",
@@ -20928,6 +20933,13 @@
               "null"
             ],
             "description": "The user's own name, used by email extraction so facts about the mailbox owner have a subject (\"\" = unknown)"
+          },
+          "personalise_ranking": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing."
           },
           "sync_check_connectivity": {
             "type": [

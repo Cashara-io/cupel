@@ -87,6 +87,12 @@ pub const DELETE_VAULT: Stmt = Stmt::new(
     "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
 );
 
+/// [`DELETE_VAULT`] on a database with `entity_heat` (tenant 0049): every heat row of the space goes in the same transaction.
+pub const DELETE_VAULT_HEAT: Stmt = Stmt::new(
+    "vaults.delete_vault_heat",
+    "BEGIN TRANSACTION; DELETE vault_member WHERE vault = $vault; DELETE change WHERE vault = $vault; DELETE entity_heat WHERE vault = $vault; DELETE $counter; DELETE $vault; COMMIT TRANSACTION;",
+);
+
 pub const INVITE: Stmt = Stmt::new(
     "vaults.invite",
     r#"CREATE vault_member SET vault = $vault, user = $user, role = $role, status = "pending" RETURN AFTER"#,
@@ -134,6 +140,18 @@ pub const REMOVE_MEMBER: Stmt = Stmt::new(
             COMMIT TRANSACTION;"#,
 );
 
+/// [`REMOVE_MEMBER`] on a database with `entity_heat` (tenant 0049): the removed person's heat rows for
+/// the space (`$user`) go in the same transaction.
+pub const REMOVE_MEMBER_HEAT: Stmt = Stmt::new(
+    "vaults.remove_member_heat",
+    r#"BEGIN TRANSACTION;
+            LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
+            IF $is_owner AND array::len($owners) <= 1 { THROW "last_owner" };
+            DELETE entity_heat WHERE user = $user AND vault = $vault;
+            DELETE $id;
+            COMMIT TRANSACTION;"#,
+);
+
 pub const SET_ROLE: Stmt = Stmt::new(
     "vaults.set_role",
     r#"BEGIN TRANSACTION;
@@ -157,6 +175,18 @@ pub const LEAVE: Stmt = Stmt::new(
             LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
             LET $others = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND user != $user);
             IF $is_owner AND array::len($owners) <= 1 AND array::len($others) > 0 { THROW "last_owner" };
+            DELETE $id;
+            COMMIT TRANSACTION;"#,
+);
+
+/// [`LEAVE`] on a database with `entity_heat` (tenant 0049): the person's heat rows for the space go in the same transaction.
+pub const LEAVE_HEAT: Stmt = Stmt::new(
+    "vaults.leave_heat",
+    r#"BEGIN TRANSACTION;
+            LET $owners = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND role = "owner" AND status = "active");
+            LET $others = (SELECT VALUE id FROM vault_member WHERE vault = $vault AND user != $user);
+            IF $is_owner AND array::len($owners) <= 1 AND array::len($others) > 0 { THROW "last_owner" };
+            DELETE entity_heat WHERE user = $user AND vault = $vault;
             DELETE $id;
             COMMIT TRANSACTION;"#,
 );
@@ -225,6 +255,7 @@ pub const ALL: &[&Stmt] = &[
     &MY_MEMBERSHIPS,
     &RENAME,
     &DELETE_VAULT,
+    &DELETE_VAULT_HEAT,
     &INVITE,
     &LIST_MEMBERS,
     &LIST_INVITATIONS,
@@ -233,9 +264,11 @@ pub const ALL: &[&Stmt] = &[
     &ACCEPT_INVITATION,
     &DELETE_RECORD,
     &REMOVE_MEMBER,
+    &REMOVE_MEMBER_HEAT,
     &SET_ROLE,
     &TRANSFER_OWNERSHIP,
     &LEAVE,
+    &LEAVE_HEAT,
     &OBSERVATION_OF,
     &APPEND_OBSERVATION,
     &SAME_MEMORY,

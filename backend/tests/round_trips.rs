@@ -71,7 +71,8 @@ async fn round_trips_per_request() {
     // Every tool call also sends one `tool_usage` upsert (spawned after the call, off the request path), the +1 on each.
     let ceilings = [
         ("tools/list", 0),
-        ("recall", 7),
+        // + 1: the caller's heat for the candidate entities, one read in one round trip, none when their setting is off (#275)
+        ("recall", 8),
         ("entities_search", 3),
         ("entities_search fact", 3),
         ("search", 4), // + the vault membership lookup since search covers several vaults (#93)
@@ -80,8 +81,9 @@ async fn round_trips_per_request() {
         // The `audit_event` row of a mutating call is the one write it always had: the call names its
         // org, so no lookup; it is sealed into the hash chain by the process's background pass, every
         // 5 s and in batches, not by the request (docs/audit-chain.md)
-        ("memory_write known", 9),
-        ("memory_write new", 12),
+        // + 1 off the request path: the heat upsert for the entity written about (#275)
+        ("memory_write known", 10),
+        ("memory_write new", 13),
     ];
     for ((label, _, warm), (name, most)) in rows.iter().zip(ceilings) {
         assert_eq!(*label, name);

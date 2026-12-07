@@ -1122,6 +1122,26 @@ pub async fn recall(
     vault_ids: &[RecordId],
     history: bool,
 ) -> AppResult<Recalled> {
+    recall_with(db, settings, owner, query, time_range, limit, max_tokens, types, vault_ids, history, true).await
+}
+
+/// [`recall`], with `personalise` (default true): rank what the caller uses higher (`crate::heat`).
+/// False, or the caller's own setting off, or an org without the heat table, applies no factor and
+/// leaves the order exactly as the match, recency and proof give it.
+#[allow(clippy::too_many_arguments)]
+pub async fn recall_with(
+    db: &OrgDb,
+    settings: &Settings,
+    owner: &RecordId,
+    query: &str,
+    time_range: Option<(&str, &str)>,
+    limit: usize,
+    max_tokens: Option<usize>,
+    types: Option<&[MemoryType]>,
+    vault_ids: &[RecordId],
+    history: bool,
+    personalise: bool,
+) -> AppResult<Recalled> {
     let observations = types.is_some_and(|t| t.contains(&MemoryType::Observation));
     let window = validate(query, time_range, limit, max_tokens)?.map(|(since, until)| Span { since, until, observations });
     let pool = limit.saturating_mul(4).max(40);
@@ -1204,6 +1224,9 @@ pub async fn recall(
         }
     }
 
+    // an empty query with a range is a newest-first browse: no match to break ties between, so no heat
+    let personalise = personalise && !query.trim().is_empty();
+    let heat = if personalise { caller_heat(db, owner, &rs.vaults, hydrated.values().map(|(item, _)| item)).await } else { None };
     let now = Utc::now();
     let range = window.map(|w| (to_chrono(w.since), to_chrono(w.until)));
     let mut scored: Vec<(RecallItem, Option<DateTime<Utc>>)> = Vec::new();
@@ -1227,7 +1250,8 @@ pub async fn recall(
             continue;
         }
         let arms_hit = arms.iter().filter(|arm| arm.contains(key)).count();
-        let b = boost_in(arms_hit, item.occurred_at, now, range.is_some());
+        let hot = item.about.as_ref().and_then(|(id, _)| heat.as_ref()?.get(id)).copied().unwrap_or(0.0);
+        let b = boost_in(arms_hit, item.occurred_at, now, range.is_some()) * crate::heat::factor(hot);
         let vault_id = &rs.vaults[vault];
         scored.push((
             RecallItem {
@@ -1264,6 +1288,33 @@ pub async fn recall(
         None => scored,
     };
     Ok(Recalled { items, incomplete: notes.into_vec() })
+}
+
+/// The caller's decayed heat for the entities the candidates are about, in one query: the third boost
+/// factor ([`crate::heat::factor`]). `None` (no factor) when their setting is off, the org has no heat
+/// table, or the read fails: recall never fails for it.
+async fn caller_heat<'a>(db: &OrgDb, owner: &RecordId, vaults: &[RecordId], items: impl Iterator<Item = &'a Hydrated>) -> Option<HashMap<String, f64>> {
+    if !crate::heat::enabled(db) {
+        return None;
+    }
+    let mut entities: Vec<RecordId> = Vec::new();
+    for (id, _) in items.filter_map(|i| i.about.as_ref()) {
+        if let Ok(rid) = crate::rid::parse(id)
+            && !entities.contains(&rid)
+        {
+            entities.push(rid);
+        }
+    }
+    if entities.is_empty() {
+        return None;
+    }
+    match crate::heat::load(db, owner, vaults, &entities).await {
+        Ok(heat) => heat,
+        Err(e) => {
+            tracing::warn!(error = %e.message, "recall: reading heat failed; ranking without it");
+            None
+        }
+    }
 }
 
 /// The synced-record arms (semantic and keyword), run once over every vault of a recall rather than

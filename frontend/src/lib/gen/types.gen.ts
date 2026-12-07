@@ -3873,6 +3873,10 @@ export type SettingsOut = {
     openai_base_url: string;
     owner_name: string;
     /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only. Default true.
+     */
+    personalise_ranking: boolean;
+    /**
      * Probe for an internet connection before a scheduled sync and skip it quietly while offline.
      * Default true. "Sync now" reports `status: "offline"` instead of failing.
      */
@@ -3908,6 +3912,10 @@ export type SettingsUpdate = {
      * The user's own name, used by email extraction so facts about the mailbox owner have a subject ("" = unknown)
      */
     owner_name?: string | null;
+    /**
+     * Rank the entities you open, write about and link a little higher in recall, for you only (default true). Off: nothing is recorded and recall ranks as it would for someone who has used nothing.
+     */
+    personalise_ranking?: boolean | null;
     /**
      * Skip scheduled syncs while there is no internet connection (default true).
      */

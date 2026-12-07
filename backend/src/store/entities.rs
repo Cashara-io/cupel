@@ -170,12 +170,12 @@ pub const MERGE_MEMORIES_SQL: &str = merge_memories!();
 /// deletes `$loser`, in ONE transaction: memories (see [`MERGE_MEMORIES_SQL`]), `relates_to` edges in
 /// both directions (re-created on the winner unless it already has that exact edge; edges between
 /// the two are dropped), and `$aliases` onto the winner. Any failing statement rolls all of it back.
-pub const MERGE_ENTITIES: Stmt = Stmt::new(
-    "entities.merge_entities",
-    concat!(
-        "BEGIN TRANSACTION;",
-        merge_memories!(),
-        r#"
+macro_rules! merge_entities_sql {
+    ($($heat:tt)*) => {
+        concat!(
+            "BEGIN TRANSACTION;",
+            merge_memories!(),
+            r#"
     FOR $e IN (SELECT * FROM relates_to WHERE in = $loser AND out NOT IN [$winner, $loser]) {
         IF array::len(SELECT id FROM relates_to WHERE in = $winner AND out = $e.out AND label = $e.label) = 0 {
             LET $o = $e.out;
@@ -204,16 +204,32 @@ pub const MERGE_ENTITIES: Stmt = Stmt::new(
             UPDATE $v.id SET entity = $winner;
         };
     };
-    DELETE $loser;
 "#,
-        "COMMIT TRANSACTION;"
-    ),
-);
+            $($heat)*,
+            "DELETE $loser;\n",
+            "COMMIT TRANSACTION;"
+        )
+    };
+}
+
+pub const MERGE_ENTITIES: Stmt = Stmt::new("entities.merge_entities", merge_entities_sql!(""));
+
+/// [`MERGE_ENTITIES`] on a database with `entity_heat` (tenant 0049, `crate::heat::enabled`): the
+/// loser's heat rows are added to the winner's (each person's, both decayed to now) and the loser's
+/// go, in the same transaction.
+pub const MERGE_ENTITIES_HEAT: Stmt = Stmt::new("entities.merge_entities_heat", merge_entities_sql!(super::heat::merge_heat!()));
 
 pub const DELETE_ENTITY: Stmt = Stmt::new(
     "entities.delete_entity",
     "BEGIN TRANSACTION; DELETE memory WHERE subject = $id; \
      DELETE relates_to WHERE in = $id OR out = $id; DELETE $id; COMMIT TRANSACTION;",
+);
+
+/// [`DELETE_ENTITY`] on a database with `entity_heat` (tenant 0049): its heat rows go in the same transaction.
+pub const DELETE_ENTITY_HEAT: Stmt = Stmt::new(
+    "entities.delete_entity_heat",
+    "BEGIN TRANSACTION; DELETE memory WHERE subject = $id; \
+     DELETE relates_to WHERE in = $id OR out = $id; DELETE entity_heat WHERE entity = $id; DELETE $id; COMMIT TRANSACTION;",
 );
 
 
@@ -396,10 +412,12 @@ pub const ALL: &[&Stmt] = &[
     &DELETE_RECORD,
     &DELETE_MEMORY,
     &MERGE_ENTITIES,
+    &MERGE_ENTITIES_HEAT,
     &UPDATE_MEMORY_TEXT,
     &UPDATE_MEMORY_TYPE,
     &UPDATE_MEMORY_TEXT_TYPE,
     &DELETE_ENTITY,
+    &DELETE_ENTITY_HEAT,
     &EDGES_OUT_IN_VAULT,
     &EDGES_IN_IN_VAULT,
     &MEMORIES_OF,

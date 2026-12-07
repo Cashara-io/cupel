@@ -483,6 +483,7 @@ const NO_SECRET_ROWS: &[&str] = &[
     "fact_dates_backfill", // one progress row: a cursor id, a cutoff and counts, never content
     "fact_dates_redated",  // the backfill's ledger: memory and record ids and dates, never content
     "ai_price",            // the operator's model price table: instance-wide, not per org
+    "entity_heat",         // a user id, an entity id, a space id, a score and a date, never content (tests/heat.rs)
 ];
 
 // ---- the attack -----------------------------------------------------------------------------

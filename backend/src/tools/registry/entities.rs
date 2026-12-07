@@ -120,7 +120,11 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Err(e) => return Ok(e),
                 };
                 match entities_tools::entities_get(&state.db, &state.control, owner, &rid).await {
-                    Ok(Some(entity)) => Ok(serde_json::to_value(entity).unwrap_or_else(|e| json!({ "error": e.to_string() }))),
+                    Ok(Some(entity)) => {
+                        // opened: a use of it (only here, never in the loader the access checks share)
+                        crate::heat::note_entity_opened(&state.db, owner, &rid);
+                        Ok(serde_json::to_value(entity).unwrap_or_else(|e| json!({ "error": e.to_string() })))
+                    }
                     Ok(None) => Ok(crate::error::AppError::coded(crate::error::ErrorCode::EntityNotFound, "not found").to_tool_value()),
                     Err(e) => Ok(e.to_tool_value()),
                 }
@@ -243,6 +247,10 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Err(e) => return Ok(e),
                 };
                 let result = entities_tools::entity_relate(&state.db, owner, &from_id, &to_id, &a.label, a.reason.as_deref()).await;
+                // linking uses both ends (the access checks inside the call add none)
+                if result.is_ok() {
+                    crate::heat::note_entities_linked(&state.db, owner, &from_id, &to_id);
+                }
                 Ok(to_tool_value(result))
             })
         }),

@@ -456,8 +456,9 @@ async fn delete_vault_inner(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId)
     // read before the memberships go, so everyone who had it hears it is gone
     let audience = crate::changes::audience(db, vault_id).await;
     crate::documents::purge_vault_documents(db, vault_id).await?;
+    let delete = if crate::heat::enabled(db) { &store::vaults::DELETE_VAULT_HEAT } else { &store::vaults::DELETE_VAULT };
     with_retry(|| async {
-        store::vaults::DELETE_VAULT.on(db)
+        delete.on(db)
             .bind(("vault", vault_id.clone()))
             .bind(("counter", crate::changes::counter(vault_id)))
             .await?
@@ -815,8 +816,10 @@ async fn remove_member_inner(db: &OrgDb, control: &ControlDb, user_id: &RecordId
 
     // Owner count check and delete in one transaction, so two concurrent
     // removals cannot each see a second owner and strand the vault.
+    let remove = if crate::heat::enabled(db) { &store::vaults::REMOVE_MEMBER_HEAT } else { &store::vaults::REMOVE_MEMBER };
     with_retry(|| async {
-        store::vaults::REMOVE_MEMBER.on(db)
+        remove.on(db)
+        .bind(("user", target_id.clone()))
         .bind(("vault", vault_id.clone()))
         // only an active owner counts: withdrawing a pending owner invitation never strands the vault
         .bind(("is_owner", target_membership.role == "owner" && target_membership.status == "active"))
@@ -1397,8 +1400,9 @@ pub async fn leave_vault(db: &OrgDb, user_id: &RecordId, vault_id: &RecordId) ->
     }
     let Some(m) = membership(db, vault_id, user_id).await? else { return Ok(()) };
 
+    let leave = if crate::heat::enabled(db) { &store::vaults::LEAVE_HEAT } else { &store::vaults::LEAVE };
     with_retry(|| async {
-        store::vaults::LEAVE.on(db)
+        leave.on(db)
         .bind(("vault", vault_id.clone()))
         .bind(("user", user_id.clone()))
         .bind(("is_owner", m.role == "owner"))

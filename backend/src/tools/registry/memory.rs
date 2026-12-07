@@ -67,6 +67,11 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         vault_ids: Option<Vec<String>>,
         #[serde(default)]
         include_history: bool,
+        #[serde(default = "default_personalise")]
+        personalise: bool,
+    }
+    fn default_personalise() -> bool {
+        true
     }
     fn default_recall_limit() -> usize {
         20
@@ -96,6 +101,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                 "vault_id": {"type": "string", "description": "recall from just this vault (a vault id or its name, e.g. \"Acme\"); omit to search your personal vault and every org vault you belong to"},
                 "vault_ids": vault_ids_schema(),
                 "include_history": {"type": "boolean", "description": "also return facts a later fact superseded, marked status \"superseded\" (for what was true before); default false: current facts only"},
+                "personalise": {"type": "boolean", "description": "default true: entities you open, write about and link rank a little higher for you (your Settings switch \"Rank what I use higher\" turns this off for good). false: rank by match, recency and agreement only, for this call"},
             },
             "required": ["query"],
         }),
@@ -120,6 +126,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     a.types.as_deref(),
                     &vaults,
                     a.include_history,
+                    a.personalise,
                 )
                 .await
             })
@@ -135,6 +142,8 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
         vault_ids: Option<Vec<String>>,
         #[serde(default = "default_reflect_limit")]
         limit: usize,
+        #[serde(default = "default_personalise")]
+        personalise: bool,
     }
     fn default_reflect_limit() -> usize {
         10
@@ -150,6 +159,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                 "vault_id": {"type": "string", "description": "reflect over just this vault (a vault id or its name, e.g. \"Acme\"); omit to use your personal vault and every org vault you belong to"},
                 "vault_ids": vault_ids_schema(),
                 "limit": {"type": "integer", "description": "how many recalled memories to consider"},
+                "personalise": {"type": "boolean", "description": "default true: entities you open, write about and link rank a little higher for you. false: rank by match, recency and agreement only, for this call"},
             },
             "required": ["query"],
         }),
@@ -163,7 +173,10 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     Ok(v) => v,
                     Err(e) => return Ok(e),
                 };
-                cache_tools::reflect_tool(&state.db, &state.settings, owner, &a.query, &vaults, a.limit).await
+                let out = cache_tools::reflect_tool(&state.db, &state.settings, owner, &a.query, &vaults, a.limit, a.personalise).await?;
+                // a fact about an entity cited in the answer is a use of it
+                crate::heat::note_entities_cited(&state.db, owner, &crate::heat::cited_entities(&out));
+                Ok(out)
             })
         }),
     );
@@ -224,6 +237,10 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     a.occurred_at.as_deref(),
                 )
                 .await;
+                // writing a fact about an entity is a use of it
+                if let Ok(out) = &result {
+                    crate::heat::note_facts_written(&state.db, owner, std::slice::from_ref(&out.entity.id));
+                }
                 Ok(to_tool_value(result))
             })
         }),
@@ -312,6 +329,9 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
                     .buffered(BATCH_CONCURRENCY)
                     .collect()
                     .await;
+                // one query for the whole batch, one increment per entity
+                let written_to: Vec<String> = results.iter().filter(|r| r["ok"] == true).filter_map(|r| r["entity_id"].as_str().map(str::to_string)).collect();
+                crate::heat::note_facts_written(&state.db, owner, &written_to);
                 let written = results.iter().filter(|r| r["ok"] == true).count();
                 Ok(json!({"written": written, "failed": results.len() - written, "results": results}))
             })
