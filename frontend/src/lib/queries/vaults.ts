@@ -11,6 +11,7 @@ import {
   listEntities,
   listInvitations,
   listMembers,
+  listVaultDreams,
   listVaultPendingInvitations,
   listVaults,
   mergeVaults,
@@ -18,6 +19,7 @@ import {
   renameVault,
   setMemberRole,
   transferOwnership,
+  undoVaultDream,
 } from "@/lib/gen";
 import type { Vault, VaultInvitation, VaultKind, VaultMember, VaultRole } from "@/lib/types";
 import { call } from "./client";
@@ -28,6 +30,7 @@ export const vaultKeys = {
   all: ["vaults"] as const,
   list: () => [...vaultKeys.all, "list"] as const,
   members: (id: string) => [...vaultKeys.all, "members", id] as const,
+  dreams: (id: string) => [...vaultKeys.all, "dreams", id] as const,
   invitations: () => [...vaultKeys.all, "invitations"] as const,
   pending: (id: string) => [...vaultKeys.all, "pending", id] as const,
   counts: (id: string) => [...vaultKeys.all, "counts", id] as const,
@@ -96,6 +99,25 @@ export const useVaultHealth = (id: string, enabled = true) =>
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 15_000 : false),
     enabled,
   });
+
+/** The tidy-up passes agents ran on a space (`dream`), newest first. */
+export const useVaultDreams = (id: string, enabled = true) =>
+  useQuery({ queryKey: vaultKeys.dreams(id), queryFn: async () => call(listVaultDreams({ path: { vault_id: id } })), enabled });
+
+/** Undo one dream: its links are removed and its edits put back where nobody changed them since. What it
+ * changed shows in the entity pages and the health report, so those are re-read too. */
+export const useUndoDream = (vault: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (runId: string) => call(undoVaultDream({ path: { vault_id: vault, run_id: runId } })),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: vaultKeys.dreams(vault) }),
+        qc.invalidateQueries({ queryKey: vaultKeys.health(vault) }),
+        qc.invalidateQueries({ queryKey: entityKeys.all }),
+      ]),
+  });
+};
 
 // Vault changes reshape what the entity graph and cloud can show (clone, merge, delete, accept), so those refresh too.
 const useVaultMutation = <V, R>(fn: (v: V) => Promise<R>) => {

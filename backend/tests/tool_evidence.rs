@@ -231,6 +231,17 @@ async fn seeded_success_contract_covers_every_registered_tool() {
         ("vault_share_code", json!({"vault_id":space}), "/expires_at", json!("<server-time>")),
         ("vault_delete", json!({"vault_id":spare}), "/deleted", json!(true)),
     ];
+    // Before the cases below write their canary-named entities, so the worklist names none of them.
+    // A dream needs a stored health report (made here, as the job would) and its undo needs the run it opened. Both
+    // results are the worklist and counts the server computed, with no value from a request: an empty policy,
+    // so the status and the count are kept as evidence.
+    let org = app.state.org(&app.user.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(vault_id).unwrap(), 1, 1).await.unwrap();
+    let opened = receipt(&app, "dream", json!({"vault_id":vault_id}), "/status", json!("ready")).await;
+    assert_eq!(opened["status"], "ready", "{opened}");
+    covered.insert("dream");
+    receipt(&app, "dream_undo", json!({"vault_id":vault_id,"run_id":opened["run_id"]}), "/undone", json!(0)).await;
+    covered.insert("dream_undo");
     for (name, args, pointer, expected) in cases {
         if name == "code_entity_upsert" {
             success(app.tool(name, json!({"kind":"repository","name":"Fixture repository"})).await);

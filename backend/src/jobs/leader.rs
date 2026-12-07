@@ -75,6 +75,9 @@ pub async fn tick(state: &AppState, n: u64) {
                 tracing::warn!(error = %e.message, "pruning extension events failed");
             }
             crate::changes::prune_due(&org_state.db).await;
+            if let Err(e) = crate::dream::prune(&org_state.db).await {
+                tracing::warn!(error = %e.message, "pruning old dream runs failed");
+            }
             if org_state.db.schema_version() >= crate::subject::export::SCHEMA_VERSION
                 && let Err(e) = crate::store::subject::EXPORT_PRUNE.on(&org_state.db).await
             {

@@ -44,6 +44,12 @@ pub async fn recall_tool(
     if !recalled.incomplete.is_empty() {
         out["incomplete"] = json!(recalled.incomplete);
     }
+    // a space that has piled up findings: two cheap queries over the searched spaces, never a failure of the recall
+    match crate::dream::tidy_hint(db, owner, &recalled.vaults).await {
+        Ok(Some(hint)) => out["tidy_hint"] = json!(hint),
+        Ok(None) => {}
+        Err(e) => tracing::debug!(error = %e.message, "tidy hint failed"),
+    }
     Ok(out)
 }
 

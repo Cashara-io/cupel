@@ -10,6 +10,7 @@ pub mod config;
 pub mod connectors;
 pub mod db;
 pub mod docs;
+pub mod dream;
 pub mod documents;
 pub mod embeddings;
 pub mod entities;

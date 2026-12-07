@@ -10424,6 +10424,117 @@
         ]
       }
     },
+    "/api/vaults/{vault_id}/dreams": {
+      "get": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "A space's dreams",
+        "description": "The tidy-up passes agents ran on the space with `dream` (newest first): who, when, how many changes, whether undone, and whether the caller may undo it (the person who ran it, or an owner).",
+        "operationId": "listVaultDreams",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DreamRun"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/vaults/{vault_id}/dreams/{run_id}/undo": {
+      "post": {
+        "tags": [
+          "vaults"
+        ],
+        "summary": "Undo a dream",
+        "description": "Reverts what a dream changed, newest first, in one transaction: links it made are removed and fields it edited are put back unless they changed since (those are listed in `skipped`, and the rest is still reverted). The person who ran it or an owner of the space may; once only. Facts are never touched.",
+        "operationId": "undoVaultDream",
+        "parameters": [
+          {
+            "name": "vault_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoOut"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/vaults/{vault_id}/health": {
       "get": {
         "tags": [
@@ -15209,6 +15320,50 @@
           "vault": {
             "type": "string",
             "description": "The vault (memory space) the document is in."
+          }
+        }
+      },
+      "DreamRun": {
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "started_at",
+          "ends_at",
+          "changes",
+          "undone",
+          "can_undo"
+        ],
+        "properties": {
+          "can_undo": {
+            "type": "boolean",
+            "description": "The caller may undo it: it is not undone, and they ran it or own the space."
+          },
+          "changes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "undone": {
+            "type": "boolean"
+          },
+          "user_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Who ran it."
           }
         }
       },
@@ -21492,6 +21647,27 @@
           }
         }
       },
+      "Skipped": {
+        "type": "object",
+        "required": [
+          "change",
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "description": "`link`, or the field: `name`, `aliases` or `summary`."
+          },
+          "id": {
+            "type": "string",
+            "description": "The link or entity the change was about."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "SkippedTarget": {
         "type": "object",
         "description": "A name whose rejected kind cannot be reused.",
@@ -22412,6 +22588,31 @@
           "email": {
             "type": "string",
             "description": "An active member who becomes an owner; the caller becomes a member."
+          }
+        }
+      },
+      "UndoOut": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "undone",
+          "skipped"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Skipped"
+            },
+            "description": "Changes left as they are, each with why. A skip never stops the rest."
+          },
+          "undone": {
+            "type": "integer",
+            "description": "Changes reverted.",
+            "minimum": 0
           }
         }
       },

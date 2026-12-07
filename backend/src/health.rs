@@ -338,6 +338,47 @@ impl Tally {
     }
 }
 
+/// What Thin and No links rest on, for `ids` as they are now: facts, links inside `vault` and values of
+/// approved properties (the other signals stay empty). Three batched queries; `dream` re-checks the
+/// report's stored examples with it, because the report can be hours old.
+pub(crate) async fn signals_now(db: &OrgDb, vault: &RecordId, ids: &[RecordId]) -> AppResult<HashMap<String, Signals>> {
+    let mut signals: HashMap<String, Signals> = ids.iter().map(|i| (i.to_string(), Signals::default())).collect();
+    if ids.is_empty() {
+        return Ok(signals);
+    }
+    #[derive(serde::Deserialize, SurrealValue)]
+    struct Count {
+        subject: RecordId,
+        n: i64,
+    }
+    let counts: Vec<Count> = store::dream::FACT_COUNTS.on(db).bind(("ids", ids.to_vec())).await?.take(0)?;
+    for c in counts {
+        if let Some(s) = signals.get_mut(&c.subject.to_string()) {
+            s.facts = c.n.max(0) as usize;
+        }
+    }
+    let approved: HashSet<String> =
+        store::health::APPROVED_PROPERTIES.on(db).bind(("vault", vault.clone())).await?.take::<Vec<RecordId>>(0)?.iter().map(|r| r.to_string()).collect();
+    let props: Vec<PropertyRow> = store::health::PROPERTIES.on(db).bind(("ids", ids.to_vec())).bind(("vault", vault.clone())).await?.take(0)?;
+    for p in props {
+        if let (Some(entity), Some(property)) = (p.entity, p.property)
+            && approved.contains(&property.to_string())
+            && let Some(s) = signals.get_mut(&entity.to_string())
+        {
+            s.properties += 1;
+        }
+    }
+    let edges: Vec<EdgeRow> = store::health::RELATIONS.on(db).bind(("ids", ids.to_vec())).await?.take(1)?;
+    for e in edges.iter().filter(|e| e.iv.as_ref() == Some(vault) && e.ov.as_ref() == Some(vault)) {
+        for end in [&e.from, &e.out] {
+            if let Some(s) = signals.get_mut(&end.to_string()) {
+                s.links += 1;
+            }
+        }
+    }
+    Ok(signals)
+}
+
 #[derive(serde::Deserialize, SurrealValue)]
 struct NameRow {
     id: RecordId,

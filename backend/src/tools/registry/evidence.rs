@@ -35,7 +35,8 @@ pub fn for_tool(name: &str) -> Option<Policy> {
         | "ontology_get" | "ontology_readiness" | "vault_list" | "vault_members"
         | "vault_invitations" | "vault_get" | "vault_check" | "vault_health" | "document_list"
         | "document_get" | "document_download" | "document_export" | "skill_find"
-        | "skill_list" | "skill_get" | "changes_since" | "vault_peers" | "secret_request_status" => &[],
+        | "skill_list" | "skill_get" | "changes_since" | "vault_peers" | "secret_request_status" | "dream" => &[],
+        "dream_undo" => &["run_id"],
         "memory_write" => &["entity/name", "entity/kind", "entity/aliases", "memory/text", "memory/type", "memory/source", "kind_mapped/from"],
         "memory_write_batch" => &["results/*/error", "results/*/kind_mapped/from"],
         "memory_update" => &["text", "type"],

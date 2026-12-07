@@ -58,6 +58,7 @@ pub const MIGRATIONS: &[(u32, &str, &str)] = &[
     (45, "erasure", include_str!("../migrations/tenant/0045_erasure.surql")),
     (46, "fact_dates", include_str!("../migrations/tenant/0046_fact_dates.surql")),
     (47, "space_health", include_str!("../migrations/tenant/0047_space_health.surql")),
+    (48, "dream", include_str!("../migrations/tenant/0048_dream.surql")),
 ];
 
 /// The tenant schema version this code writes. An org database is current at this version.

@@ -147,6 +147,8 @@ fn arm_label(name: &str) -> &'static str {
 pub struct Recalled {
     pub items: Vec<RecallItem>,
     pub incomplete: Vec<String>,
+    /// The spaces this recall searched (for `tidy_hint`, which asks about the same ones).
+    pub vaults: Vec<RecordId>,
 }
 /// Graph arm bounds: index hits kept per (kind, name/alias), how many
 /// matched entities it follows, and the query phrases it looks names up by
@@ -1182,7 +1184,7 @@ pub async fn recall(
 
     let rrf = fuse(&arms, &coverage);
     if rrf.is_empty() {
-        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec() });
+        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec(), vaults: rs.vaults.clone() });
     }
 
     // Hydrate each candidate in the vault it came from; authorization is re-checked there.
@@ -1263,7 +1265,7 @@ pub async fn recall(
         Some(budget) => fit_budget(scored, budget),
         None => scored,
     };
-    Ok(Recalled { items, incomplete: notes.into_vec() })
+    Ok(Recalled { items, incomplete: notes.into_vec(), vaults: rs.vaults.clone() })
 }
 
 /// The synced-record arms (semantic and keyword), run once over every vault of a recall rather than

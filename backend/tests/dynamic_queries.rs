@@ -345,6 +345,35 @@ fn composio_queries(app: &TestApp) -> impl std::future::Future<Output = ()> + '_
     })
 }
 
+/// `dream.undo` is built per run from one fragment per change: a link, then a name, a summary and an alias list on
+/// each entity table (the custom one filters on its kind too). One run touches every fragment, then is undone whole.
+fn dream_undo_queries(app: &TestApp) -> impl std::future::Future<Output = ()> + '_ {
+    Box::pin(async move {
+        let listed = app.tool("vault_list", json!({})).await;
+        let vault = listed["results"].as_array().unwrap().iter().find(|v| v["kind"] == "personal").unwrap()["id"].as_str().unwrap().to_string();
+        let mut ids = Vec::new();
+        for (name, kind) in [("Dreamer", "person"), ("Dreamco", "organisation"), ("Dreamville", "location"), ("Dreamdb", "db")] {
+            let w = app.tool("memory_write", json!({"vault_id": vault, "subject_name": name, "subject_kind": kind, "text": format!("{name} exists")})).await;
+            ids.push(w["entity"]["id"].as_str().unwrap().to_string());
+        }
+        let repo = app.tool("code_entity_upsert", json!({"kind": "repository", "name": "dreamrepo", "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        let file = app.tool("code_entity_upsert", json!({"kind": "file", "name": "dreamrepo/main.rs", "parent_id": repo, "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        let symbol = app.tool("code_entity_upsert", json!({"kind": "symbol", "name": "dream_fn", "parent_id": file, "vault_id": vault})).await["id"].as_str().unwrap().to_string();
+        ids.extend([repo, file, symbol]);
+        let org = app.state.org(&app.user.org).await.unwrap();
+        eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&vault).unwrap(), 1, 1).await.unwrap();
+        let run = app.tool("dream", json!({"vault_id": vault})).await["run_id"].as_str().expect("a run").to_string();
+        for (n, id) in ids.iter().enumerate() {
+            let out = app.tool("entity_update", json!({"entity_id": id, "name": format!("Tidied {n}"), "summary": "tidied", "aliases": ["alias a", "alias b"], "run_id": run})).await;
+            assert!(out.get("error").is_none(), "{out}");
+        }
+        let linked = app.tool("entity_relate", json!({"from_id": ids[0], "to_id": ids[1], "label": "knows", "run_id": run})).await;
+        assert!(linked.get("error").is_none(), "{linked}");
+        let out = app.tool("dream_undo", json!({"vault_id": vault, "run_id": run})).await;
+        assert_eq!((out["undone"].as_u64(), out["skipped"].as_array().map(Vec::len)), (Some(ids.len() as u64 * 3 + 1), Some(0)), "{out}");
+    })
+}
+
 fn sync_relation_queries(app: &TestApp) -> impl std::future::Future<Output = ()> + '_ {
     Box::pin(async move {
         let db = app.db().await;
@@ -443,6 +472,7 @@ async fn every_dynamic_builder_runs_in_every_combination() {
         entities_and_vaults(&app).await;
         settings_and_connectors(&app).await;
         composio_queries(&app).await;
+        dream_undo_queries(&app).await;
         sync_relation_queries(&app).await;
         export_and_replay(&app).await;
 

@@ -51,6 +51,8 @@ async fn foreign_vault_refusals_keep_their_rest_and_mcp_contracts() {
             ("memory_write", json!({"subject_name":"Foreign", "subject_kind":"person", "text":"Refused", "vault_id":vault}), "auth.scope", scope_message.clone(), false),
             ("vault_invite", json!({"email":"other@example.test", "vault_id":vault}), "auth.scope", format!("vault_invite: {scope_message}"), false),
             ("entities_neighbourhood", json!({"entity_id":entity, "vault_id":vault}), "auth.scope", scope_message.clone(), false),
+            ("dream", json!({"vault_id":vault}), "auth.scope", scope_message.clone(), false),
+            ("dream_undo", json!({"vault_id":vault, "run_id":"dream_run:x"}), "auth.scope", scope_message.clone(), false),
             ("search", json!({"query":"private", "vault_id":vault}), "auth.scope", scope_message.clone(), true),
             ("recall", json!({"query":"private", "vault_id":vault}), "auth.scope", scope_message.clone(), true),
             ("reflect", json!({"query":"private", "vault_id":vault}), "auth.scope", scope_message.clone(), true),

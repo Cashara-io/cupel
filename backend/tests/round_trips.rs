@@ -71,7 +71,9 @@ async fn round_trips_per_request() {
     // Every tool call also sends one `tool_usage` upsert (spawned after the call, off the request path), the +1 on each.
     let ceilings = [
         ("tools/list", 0),
-        ("recall", 7),
+        // + 1 for the tidy hint (#276): the searched spaces' stored findings in one query; a second one, the
+        // caller's recent dreams, is sent only when a space has ten or more findings
+        ("recall", 8),
         ("entities_search", 3),
         ("entities_search fact", 3),
         ("search", 4), // + the vault membership lookup since search covers several vaults (#93)

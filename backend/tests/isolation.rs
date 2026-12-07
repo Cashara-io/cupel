@@ -127,6 +127,8 @@ struct Ids {
     trace: String,
     /// an open organisation invitation whose record id and token hash carry the canary
     invitation: String,
+    /// an open dream run holding a link whose label carries the canary
+    dream_run: String,
 }
 
 impl Org {
@@ -256,6 +258,12 @@ async fn plant(state: &AppState, router: &Router, name: &'static str, user: User
     // a stored health report naming B's entities (canary in their names): the route and tool must not show it to A
     let org_state = state.org(&user.org).await.unwrap();
     eunomia_backend::health::run(&org_state, &eunomia_backend::rid::parse(&vault).unwrap(), 1, 1).await.unwrap();
+    // a dream run with a link made under it (canary in the label, so in the run's undo record): another org's
+    // run id must open nothing, undo nothing and list nothing
+    let dreamt = call(state, &user, "dream", json!({"vault_id": vault})).await;
+    ids.dream_run = dreamt["run_id"].as_str().unwrap_or_else(|| panic!("{dreamt}")).to_string();
+    let linked = call(state, &user, "entity_relate", json!({"from_id": ids.entities[0], "to_id": ids.entities[1], "label": format!("dream {canary}"), "run_id": ids.dream_run})).await;
+    assert!(linked.get("error").is_none(), "{linked}");
 
     // cache_record (+ linked_to), chat, settings, connector, sync_status, embed_cache, pocket_recording: no tool plants them
     let env = |n: &str| -> eunomia_backend::cache::search::Envelope {
@@ -528,6 +536,7 @@ fn attack_value(tool: &str, prop: &str, schema: &Value, victim: &Org) -> Value {
         (_, "from_id") | (_, "winner_id") | (_, "subject_id") | (_, "entity_id") => id(0),
         (_, "to_id") | (_, "loser_id") => id(1),
         (_, "memory_id") => json!(victim.ids.memory),
+        (_, "run_id") => json!(victim.ids.dream_run),
         (_, "email") => json!("beta@example.com"),
         (_, "query") => json!(victim.word("renewal terms")),
         (_, "name") | (_, "subject_name") => json!(victim.word("Holdings")),
@@ -560,6 +569,7 @@ fn path_value(param: &str, victim: &Org) -> String {
         "vault_id" => victim.ids.vault.clone(),
         "entity_id" => victim.ids.entities[0].clone(),
         "memory_id" => victim.ids.memory.clone(),
+        "run_id" => victim.ids.dream_run.clone(),
         "thread_id" => victim.ids.thread.clone(),
         "token_id" => victim.ids.token_id.clone(),
         "id" => victim.ids.extension.clone(),

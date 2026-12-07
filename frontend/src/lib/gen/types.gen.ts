@@ -1325,6 +1325,23 @@ export type DocumentOut = {
     vault: string;
 };
 
+export type DreamRun = {
+    /**
+     * The caller may undo it: it is not undone, and they ran it or own the space.
+     */
+    can_undo: boolean;
+    changes: number;
+    ends_at: string;
+    id: string;
+    started_at: string;
+    undone: boolean;
+    user_email?: string | null;
+    /**
+     * Who ran it.
+     */
+    user_id: string;
+};
+
 export type DuplicateCheck = {
     /**
      * The check stopped at 10,000 pairs: there may be more.
@@ -4136,6 +4153,18 @@ export type Similarity = {
     space: string;
 };
 
+export type Skipped = {
+    /**
+     * `link`, or the field: `name`, `aliases` or `summary`.
+     */
+    change: string;
+    /**
+     * The link or entity the change was about.
+     */
+    id: string;
+    reason: string;
+};
+
 /**
  * A name whose rejected kind cannot be reused.
  */
@@ -4465,6 +4494,18 @@ export type TransferRequest = {
      * An active member who becomes an owner; the caller becomes a member.
      */
     email: string;
+};
+
+export type UndoOut = {
+    run_id: string;
+    /**
+     * Changes left as they are, each with why. A skip never stops the rest.
+     */
+    skipped: Array<Skipped>;
+    /**
+     * Changes reverted.
+     */
+    undone: number;
 };
 
 /**
@@ -9921,6 +9962,55 @@ export type CloneVaultResponses = {
 };
 
 export type CloneVaultResponse = CloneVaultResponses[keyof CloneVaultResponses];
+
+export type ListVaultDreamsData = {
+    body?: never;
+    path: {
+        vault_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/dreams';
+};
+
+export type ListVaultDreamsErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type ListVaultDreamsError = ListVaultDreamsErrors[keyof ListVaultDreamsErrors];
+
+export type ListVaultDreamsResponses = {
+    200: Array<DreamRun>;
+};
+
+export type ListVaultDreamsResponse = ListVaultDreamsResponses[keyof ListVaultDreamsResponses];
+
+export type UndoVaultDreamData = {
+    body?: never;
+    path: {
+        vault_id: string;
+        run_id: string;
+    };
+    query?: never;
+    url: '/api/vaults/{vault_id}/dreams/{run_id}/undo';
+};
+
+export type UndoVaultDreamErrors = {
+    /**
+     * Error
+     */
+    default: Problem;
+};
+
+export type UndoVaultDreamError = UndoVaultDreamErrors[keyof UndoVaultDreamErrors];
+
+export type UndoVaultDreamResponses = {
+    200: UndoOut;
+};
+
+export type UndoVaultDreamResponse = UndoVaultDreamResponses[keyof UndoVaultDreamResponses];
 
 export type GetVaultHealthData = {
     body?: never;

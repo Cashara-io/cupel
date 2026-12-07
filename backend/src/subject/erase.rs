@@ -555,6 +555,10 @@ async fn org_check(state: &OrgState, subject: &RecordId, o: &OrgWork, work: &Wor
         }
     }
     check.insert("bucket_files".into(), json!(left));
+    if state.db.schema_version() >= crate::dream::SCHEMA_VERSION {
+        let runs: Option<i64> = crate::store::dream::RESIDUE.on(&state.db).bind(("u", subject.clone())).await?.take(0)?;
+        check.insert("dream_run".into(), json!(runs.unwrap_or(0)));
+    }
     if o.close {
         check.insert("closed_workspace_rows".into(), json!(count_all_rows(&state.db).await?));
     }
@@ -663,6 +667,11 @@ async fn erase_in_org(state: &OrgState, subject: &RecordId, o: &OrgWork, actors:
     })
     .await?;
     add_counts(&mut counts, &res.take::<Option<Value>>(q::ERASE_OWNED.slot)?.unwrap_or_default());
+    if db.schema_version() >= crate::dream::SCHEMA_VERSION {
+        // their dream runs (tenant 0048), not part of ERASE_OWNED because an org one schema behind has no such table
+        let runs: Vec<Value> = crate::store::dream::ERASE.on(db).bind(("u", subject.clone())).await?.take(0)?;
+        counts.insert("dream_runs".into(), runs.len() as i64);
+    }
     for (vault, rows) in by_vault {
         if let Ok(v) = crate::rid::parse(&vault) {
             counts.entry("change_log_rows".into()).and_modify(|n| *n += rows.len() as i64).or_insert(rows.len() as i64);

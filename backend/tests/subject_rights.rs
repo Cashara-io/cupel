@@ -1594,3 +1594,56 @@ async fn organisation_invitations_naming_the_person_are_exported_and_erased() {
     let hits = rows_naming(&app.state, &db, &[dana.id.key_str(), "dana@example.com".to_string()], &[]).await;
     assert!(hits.iter().all(|h| !h.starts_with("control org_invitation")), "{hits:?}");
 }
+
+/// A person's dream runs (tenant 0048) are in their export and gone, with the check at zero, once they are erased.
+/// Someone else's run in the same space stays.
+#[tokio::test]
+async fn dream_runs_are_exported_to_the_person_and_erased_with_them() {
+    let _serial = SERIAL.lock().await;
+    let (app, _stop) = app_with_worker().await;
+    let dina = common::register(&app.state, "dina@example.com").await;
+    let db = common::org_db(&app.state, &dina).await;
+    // the operator owns the space and Dina is a member, so erasing her hands nothing over
+    let team = call(&app.state, &app.user, "vault_create", json!({"name": "Dream team", "kind": "org"})).await["id"].as_str().unwrap().to_string();
+    call(&app.state, &app.user, "vault_invite", json!({"vault_id": team, "email": dina.email})).await;
+    let joined = call(&app.state, &dina, "vault_accept_invitation", json!({"vault_id": team})).await;
+    assert!(joined.get("error").is_none(), "{joined}");
+    let mut ids = Vec::new();
+    for (name, text) in [("Dina Anders", "Dina Anders works with Quillon Harrow"), ("Quillon Harrow", "Quillon Harrow is a firm")] {
+        let w = call(&app.state, &dina, "memory_write", json!({"vault_id": team, "subject_name": name, "subject_kind": "person", "text": text})).await;
+        ids.push(w["entity"]["id"].as_str().unwrap().to_string());
+    }
+    let org = app.state.org(&dina.org).await.unwrap();
+    eunomia_backend::health::run(&org, &eunomia_backend::rid::parse(&team).unwrap(), 1, 1).await.unwrap();
+    let run = call(&app.state, &dina, "dream", json!({"vault_id": team})).await["run_id"].as_str().unwrap().to_string();
+    let linked = call(&app.state, &dina, "entity_relate", json!({"from_id": ids[0], "to_id": ids[1], "label": "works_with", "run_id": run})).await;
+    assert!(linked.get("error").is_none(), "{linked}");
+    // the operator's own run in the same space is someone else's: it stays
+    let other = call(&app.state, &app.user, "dream", json!({"vault_id": team})).await;
+    assert!(other["run_id"].is_string(), "{other}");
+    let runs = || async { db.test_raw().query("SELECT VALUE <string> user FROM dream_run").await.unwrap().take::<Vec<String>>(0).unwrap() };
+    assert!(runs().await.contains(&dina.id.to_string()));
+
+    let cookie = login(&app.router, &dina.email).await;
+    let (s, b) = req(&app.router, "POST", "/api/export/subject", None, None, Some(&cookie)).await;
+    assert_eq!(s, 200);
+    let eid = json_of(&b)["id"].as_str().unwrap().to_string();
+    wait_for("dina's export", || async {
+        let (_, b) = req(&app.router, "GET", "/api/export/subject", None, None, Some(&cookie)).await;
+        json_of(&b).as_array().unwrap().iter().any(|e| e["id"] == eid.as_str() && e["status"] == "ready")
+    })
+    .await;
+    let (s, zip) = req(&app.router, "GET", &format!("/api/export/subject/{eid}"), None, None, Some(&cookie)).await;
+    assert_eq!(s, 200);
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    let mut text = String::new();
+    archive.by_name(&format!("workspaces/{}/dream_runs.json", dina.org.key())).unwrap().read_to_string(&mut text).unwrap();
+    let exported: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(exported.as_array().map(Vec::len), Some(1), "only her own run: {text}");
+    assert_eq!(exported[0]["id"], run.as_str(), "{text}");
+
+    let id = erase_route(&app, &dina, false).await;
+    let done = wait_status(&app, &id, "done").await;
+    assert_eq!(done["post_check"]["dream_run"], json!(0), "the post-check covers dream runs: {done}");
+    assert_eq!(runs().await, [app.user.id.to_string()], "no run outlives her, and the operator's stays");
+}
