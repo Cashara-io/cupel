@@ -60,10 +60,10 @@ It installs Docker if it's missing, starts Cupel and creates your account.
 Watch the launch film (with sound) in [1080p](docs/media/eunomia-launch-film.mp4)
 (27 MB) or [720p](docs/media/eunomia-launch-film-720p.mp4) (4 MB).
 
-**New in 2.4.0:** the product is now called Cupel, and existing installs update in place.
-Two-step sign-in, password reset by email, organisation invitations, a tamper-evident security
-log, and full export and erasure of a person's data are included. ChatGPT connects as a custom
-connector, and each connect guide shows where to paste the AI instructions.
+**New in 2.5.0:** a space can be read as files: a markdown page per entity, a zip download,
+or a mounted folder. Each space has a health report, and an AI app can tidy it with changes
+you can undo. Recall ranks what you use higher and can keep answers with their citations.
+Sign-up is set in Settings, and single sign-on groups can grant admin rights and access to shared spaces.
 Every release is described on the [releases page](https://github.com/Cashara-io/cupel/releases).
 
 ---
