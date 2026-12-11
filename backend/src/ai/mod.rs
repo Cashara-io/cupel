@@ -348,6 +348,42 @@ pub struct Grant {
     allowance: Option<i64>,
 }
 
+/// Why one embeddings request failed: the endpoint refused the request itself (400 or 422, which is
+/// how one that does not know `dimensions` says so), or anything else.
+enum EmbedError {
+    Refused { status: reqwest::StatusCode, text: String },
+    Other(AppError),
+}
+
+impl From<AppError> for EmbedError {
+    fn from(e: AppError) -> Self {
+        EmbedError::Other(e)
+    }
+}
+
+impl EmbedError {
+    fn into_app(self) -> AppError {
+        match self {
+            EmbedError::Refused { status, text } => AppError::internal(format!("OpenAI embeddings HTTP {status}: {text}")),
+            EmbedError::Other(e) => e,
+        }
+    }
+}
+
+/// Embedding endpoints (`url\nmodel`) that refused `dimensions` since this process started.
+static REFUSES_DIMENSIONS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn refuses_dimensions(key: &str) -> bool {
+    REFUSES_DIMENSIONS.lock().map(|s| s.contains(key)).unwrap_or(false)
+}
+
+fn remember_refuses_dimensions(key: String) {
+    if let Ok(mut s) = REFUSES_DIMENSIONS.lock() {
+        s.insert(key);
+    }
+}
+
 /// A call in flight: what is reserved for it and what it is counted under. Counted when it finishes; counted
 /// conservatively if it is dropped after the request was sent (the client went away, the future was cancelled).
 struct Meter {
@@ -522,7 +558,25 @@ impl Grant {
 
     /// One embeddings request for `input`; `T` is the response's `data` array. Counted from the response's
     /// `usage`, or from the input's size where the provider gives none.
-    pub async fn embeddings<T: DeserializeOwned + Default>(&self, model: &str, input: &[String]) -> AppResult<T> {
+    /// Embeds `input` with `model`. With `dimensions`, asks for vectors of that length (OpenAI's
+    /// `dimensions` field, which Gemini, vLLM, OpenRouter and others also accept, so a model whose
+    /// native length differs can still fit the index). An endpoint that refuses the field (400 or 422)
+    /// is asked again without it, and not asked with it again while this process runs; the caller
+    /// still checks the length it gets.
+    pub async fn embeddings<T: DeserializeOwned + Default>(&self, model: &str, input: &[String], dimensions: Option<usize>) -> AppResult<T> {
+        let key = format!("{}\n{model}", self.provider.url("embeddings"));
+        let ask = dimensions.filter(|_| !refuses_dimensions(&key));
+        match self.embeddings_once(model, input, ask).await {
+            Err(EmbedError::Refused { status, text }) if ask.is_some() => {
+                tracing::info!(model, %status, "embedding endpoint refused `dimensions`; asking without it: {text}");
+                remember_refuses_dimensions(key);
+                self.embeddings_once(model, input, None).await.map_err(EmbedError::into_app)
+            }
+            r => r.map_err(EmbedError::into_app),
+        }
+    }
+
+    async fn embeddings_once<T: DeserializeOwned + Default>(&self, model: &str, input: &[String], dimensions: Option<usize>) -> Result<T, EmbedError> {
         #[derive(Deserialize)]
         struct Reply<T> {
             #[serde(default)]
@@ -534,10 +588,14 @@ impl Grant {
         let mut meter = self.begin(model, est_in, 0).await?;
         let client = self.provider.client().await?;
         meter.sent = true;
+        let mut body = json!({ "model": model, "input": input });
+        if let Some(d) = dimensions {
+            body["dimensions"] = json!(d);
+        }
         let resp = client
             .post(self.provider.url("embeddings"))
             .bearer_auth(self.provider.bearer())
-            .json(&json!({ "model": model, "input": input }))
+            .json(&body)
             .send()
             .await
             .map_err(|e| {
@@ -550,7 +608,10 @@ impl Grant {
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
             meter.discard();
-            return Err(AppError::internal(format!("OpenAI embeddings HTTP {status}: {text}")));
+            if matches!(status.as_u16(), 400 | 422) {
+                return Err(EmbedError::Refused { status, text });
+            }
+            return Err(AppError::internal(format!("OpenAI embeddings HTTP {status}: {text}")).into());
         }
         let reply: Reply<T> = resp.json().await.map_err(|e| AppError::internal(format!("invalid OpenAI embeddings response: {e}")))?;
         // an embeddings usage with only `total_tokens` is all input

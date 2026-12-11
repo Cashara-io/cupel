@@ -40,6 +40,15 @@ const BATCH: usize = 64;
 pub const DEFAULT_MODEL: &str = "text-embedding-3-small";
 /// api.openai.com models that return [`DIM`]-dimension vectors.
 const OPENAI_MODELS: &[&str] = &["text-embedding-3-small", "text-embedding-ada-002"];
+/// Models with a fixed length that refuse `dimensions` outright: never asked for it.
+const FIXED_LENGTH_MODELS: &[&str] = &["text-embedding-ada-002"];
+
+/// The `dimensions` to ask `model` for: [`DIM`], unless the model is known to refuse the field.
+/// Other endpoints that refuse it are asked again without it (see `ai::Grant::embeddings`).
+fn dimensions_for(model: &str) -> Option<usize> {
+    let name = model.rsplit('/').next().unwrap_or(model);
+    (!FIXED_LENGTH_MODELS.contains(&name)).then_some(DIM)
+}
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -91,9 +100,9 @@ fn model_named(selected: &str) -> &str {
     if m.is_empty() { DEFAULT_MODEL } else { m }
 }
 
-/// On api.openai.com only [`DIM`]-dimension models are accepted. Other
-/// endpoints' models can't be known up front; a wrong dimension is
-/// rejected when the response arrives.
+/// On api.openai.com only [`DIM`]-dimension models are accepted. Other endpoints' models can't be known up front: each is asked
+/// for [`DIM`] dimensions, and a wrong length is rejected when the response
+/// arrives.
 pub fn check_model(base_url: &str, model: &str) -> Result<(), String> {
     if provider::same_url(base_url, provider::OPENAI_BASE_URL) && !OPENAI_MODELS.contains(&model) {
         return Err(format!(
@@ -144,7 +153,7 @@ fn order_response(data: Vec<EmbeddingDatum>, n: usize) -> Result<Vec<Vec<f32>>, 
 async fn embed_openai(texts: &[String], grant: &Grant, model: &str) -> AppResult<Vec<Vec<f32>>> {
     let mut out = Vec::with_capacity(texts.len());
     for chunk in texts.chunks(BATCH) {
-        let data: Vec<EmbeddingDatum> = grant.embeddings(model, chunk).await?;
+        let data: Vec<EmbeddingDatum> = grant.embeddings(model, chunk, dimensions_for(model)).await?;
         out.extend(order_response(data, chunk.len()).map_err(AppError::internal)?);
     }
     Ok(out)
@@ -375,6 +384,15 @@ mod tests {
         assert!(check_model(provider::OPENAI_BASE_URL, "gpt-4o-mini").is_err());
         // other endpoints: checked by dimension when the vectors arrive
         assert!(check_model("http://localhost:11434/v1", "anything").is_ok());
+    }
+
+    #[test]
+    fn asks_for_the_index_dimension_except_fixed_length_models() {
+        assert_eq!(dimensions_for("text-embedding-3-small"), Some(DIM));
+        assert_eq!(dimensions_for("models/gemini-embedding-001"), Some(DIM));
+        assert_eq!(dimensions_for("qwen/qwen3-embedding-8b"), Some(DIM));
+        assert_eq!(dimensions_for("text-embedding-ada-002"), None);
+        assert_eq!(dimensions_for("openai/text-embedding-ada-002"), None);
     }
 
     #[test]

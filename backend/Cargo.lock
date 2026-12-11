@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "eunomia-backend"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
