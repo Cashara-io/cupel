@@ -34,20 +34,6 @@ fn binding(app: &AppState, headers: &HeaderMap) -> AppResult<String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::bad_request("Use your browser session to connect Composio."))
 }
-/// Where the browser's web app lives, for the Composio callback page: the
-/// request's `Origin` when it is trusted (an allowed CORS origin or this host),
-/// else `PUBLIC_URL`. On an install without a domain `PUBLIC_URL` is the API
-/// (port 8001) while the callback page is served by the web app (port 3000).
-fn web_origin(headers: &HeaderMap, public_url: &str, cors_allowed_origins: &str) -> String {
-    headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .map(|o| o.trim_end_matches('/'))
-        .filter(|o| !o.is_empty() && *o != "null")
-        .filter(|o| super::mcp::origin_trusted(headers, o, cors_allowed_origins))
-        .map(str::to_string)
-        .unwrap_or_else(|| public_url.trim_end_matches('/').to_string())
-}
 #[utoipa::path(operation_id = "composioBegin", post, path = "/api/connectors/composio/begin", tag = "connectors",
     responses((status = 200, body = Object), (status = "default", description = "Error", body = crate::openapi::Problem, content_type = "application/problem+json")),
     security(("cookie" = []), ("bearer" = [])))]
@@ -309,6 +295,21 @@ async fn disconnect(State(app): State<AppState>, user: User) -> AppResult<Json<V
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(begin, callback, status, manage, selection, disconnect))]
 pub struct Doc;
+
+/// Where the browser's web app lives, for the Composio callback page: the
+/// request's `Origin` when it is trusted (an allowed CORS origin or this host),
+/// else `PUBLIC_URL`. On an install without a domain `PUBLIC_URL` is the API
+/// (port 8001) while the callback page is served by the web app (port 3000).
+fn web_origin(headers: &HeaderMap, public_url: &str, cors_allowed_origins: &str) -> String {
+    headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|o| o.trim_end_matches('/'))
+        .filter(|o| !o.is_empty() && *o != "null")
+        .filter(|o| super::mcp::origin_trusted(headers, o, cors_allowed_origins))
+        .map(str::to_string)
+        .unwrap_or_else(|| public_url.trim_end_matches('/').to_string())
+}
 
 #[cfg(test)]
 mod tests {
