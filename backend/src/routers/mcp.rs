@@ -337,6 +337,12 @@ pub(crate) fn origin_allowed(headers: &HeaderMap, cors_allowed_origins: &str) ->
     if headers.contains_key(header::AUTHORIZATION) && !headers.contains_key(header::COOKIE) {
         return true;
     }
+    origin_trusted(headers, origin, cors_allowed_origins)
+}
+
+/// `origin` is an allowed CORS origin, or the host this request was sent to
+/// (directly or through the frontend's proxy, which forwards the original host).
+pub(crate) fn origin_trusted(headers: &HeaderMap, origin: &str, cors_allowed_origins: &str) -> bool {
     if cors_allowed_origins.split(',').map(str::trim).any(|o| o == origin) {
         return true;
     }

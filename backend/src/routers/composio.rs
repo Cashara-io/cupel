@@ -44,10 +44,7 @@ async fn begin(
 ) -> AppResult<Json<Value>> {
     let binding = binding(&app, &headers)?;
     let state = app.org(&user.org).await?;
-    let redirect = format!(
-        "{}/connectors/composio/callback",
-        app.settings.public_url.trim_end_matches('/')
-    );
+    let redirect = format!("{}/connectors/composio/callback", web_origin(&headers, &app.settings.public_url, &app.settings.cors_allowed_origins));
     let url = account::begin(&state, &user.id, &redirect, &binding).await?;
     Ok(Json(json!({"url":url})))
 }
@@ -298,3 +295,55 @@ async fn disconnect(State(app): State<AppState>, user: User) -> AppResult<Json<V
 #[derive(utoipa::OpenApi)]
 #[openapi(paths(begin, callback, status, manage, selection, disconnect))]
 pub struct Doc;
+
+/// Where the browser's web app lives, for the Composio callback page: the
+/// request's `Origin` when it is trusted (an allowed CORS origin or this host),
+/// else `PUBLIC_URL`. On an install without a domain `PUBLIC_URL` is the API
+/// (port 8001) while the callback page is served by the web app (port 3000).
+fn web_origin(headers: &HeaderMap, public_url: &str, cors_allowed_origins: &str) -> String {
+    headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|o| o.trim_end_matches('/'))
+        .filter(|o| !o.is_empty() && *o != "null")
+        .filter(|o| super::mcp::origin_trusted(headers, o, cors_allowed_origins))
+        .map(str::to_string)
+        .unwrap_or_else(|| public_url.trim_end_matches('/').to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn callback_goes_to_the_web_app_on_a_localhost_install() {
+        let s = ("http://localhost:8001", "http://localhost:3000");
+        let h = headers(&[("origin", "http://localhost:3000"), ("host", "localhost:3000")]);
+        assert_eq!(web_origin(&h, s.0, s.1), "http://localhost:3000");
+    }
+
+    #[test]
+    fn same_host_origin_is_used_on_a_domain_install() {
+        let s = ("https://cupel.example.com", "http://localhost:3000");
+        let h = headers(&[("origin", "https://cupel.example.com"), ("host", "cupel.example.com")]);
+        assert_eq!(web_origin(&h, s.0, s.1), "https://cupel.example.com");
+    }
+
+    #[test]
+    fn untrusted_or_missing_origin_falls_back_to_public_url() {
+        let s = ("http://localhost:8001/", "http://localhost:3000");
+        let evil = headers(&[("origin", "https://evil.example"), ("host", "localhost:8001")]);
+        assert_eq!(web_origin(&evil, s.0, s.1), "http://localhost:8001");
+        assert_eq!(web_origin(&HeaderMap::new(), s.0, s.1), "http://localhost:8001");
+        assert_eq!(web_origin(&headers(&[("origin", "null")]), s.0, s.1), "http://localhost:8001");
+    }
+}

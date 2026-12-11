@@ -91,7 +91,7 @@ export const CONNECTOR_META: Record<Connector["kind"], ConnectorMeta> = {
     tint: "var(--connector-pocketai)",
     help: (
       <>
-        Create an API key in your <A href="https://heypocketai.com">Pocket</A> account&apos;s developer settings. Leave
+        Create an API key in your <A href="https://heypocket.com">Pocket</A> account&apos;s developer settings. Leave
         the base URL empty unless you were given a different API host.
       </>
     ),

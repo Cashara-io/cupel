@@ -1,5 +1,25 @@
 # Release notes
 
+## 2.5.1
+
+### Fixes
+
+- **Connecting Composio on an install without a domain.** After you approved
+  Cupel in Composio, the browser landed on the API's port (8001) and showed
+  "page not found". It now returns to the page you started from, so the
+  connection finishes. Installs with a domain were not affected.
+- **More embedding models work.** Cupel now asks the embedding endpoint for
+  1536-number vectors (the `dimensions` field), so models whose own length is
+  different, such as Google's `gemini-embedding-001` and Qwen3-Embedding, can
+  be used through any OpenAI-compatible endpoint. An endpoint that does not
+  accept the field is asked again without it, as before.
+- **Recall says when it searched by words only.** Without an embedding model,
+  a `recall` result now carries `semantic: "off"` and a short note, so the AI
+  app can tell you that a fact worded differently from your question may have
+  been missed, instead of returning little or nothing without saying why.
+- **Pocket set-up link.** The link in the PocketAI connector's instructions
+  went to a site that does not exist; it now goes to heypocket.com.
+
 ## 2.5.0
 
 ### Memory as files

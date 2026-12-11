@@ -15,6 +15,11 @@ use crate::config::Settings;
 use crate::pool::OrgDb;
 use crate::error::{AppError, AppResult};
 
+/// Why `semantic` is `"off"` in a recall result.
+pub const SEMANTIC_OFF_NOTE: &str = "Search by meaning is off: no embedding model is set up (Settings, AI provider), \
+so these results match on words and links only. A fact worded differently from the question may be missing; \
+try the words it would use, or a person's or project's name.";
+
 /// Coerces a 2-element `[since, until]` JSON array into a `(since, until)` tuple; any other length
 /// is a 400 rather than a silently ignored range.
 fn time_range_tuple(time_range: Option<&[String]>) -> AppResult<Option<(&str, &str)>> {
@@ -53,6 +58,12 @@ pub async fn recall_tool(
     // only when the search could not finish, so a client that ignores it sees the same shape
     if !recalled.incomplete.is_empty() {
         out["incomplete"] = json!(recalled.incomplete);
+    }
+    // no embedding model: say so, so the agent can tell the person a paraphrase may have missed
+    // (absent when search by meaning ran, the same shape as before)
+    if recalled.semantic_off {
+        out["semantic"] = json!("off");
+        out["semantic_note"] = json!(SEMANTIC_OFF_NOTE);
     }
     // a space that has piled up findings: two cheap queries over the searched spaces, never a failure of the recall
     match crate::dream::tidy_hint(db, owner, &recalled.searched).await {

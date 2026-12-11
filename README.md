@@ -60,6 +60,10 @@ It installs Docker if it's missing, starts Cupel and creates your account.
 Watch the launch film (with sound) in [1080p](docs/media/eunomia-launch-film.mp4)
 (27 MB) or [720p](docs/media/eunomia-launch-film-720p.mp4) (4 MB).
 
+**New in 2.5.1:** fixes connecting Composio on installs without a domain, lets embedding models
+whose own length is not 1536, such as Gemini and Qwen3-Embedding, be used, and recall tells the AI app
+when it searched by words only.
+
 **New in 2.5.0:** a space can be read as files: a markdown page per entity, a zip download,
 or a mounted folder. Each space has a health report, and an AI app can tidy it with changes
 you can undo. Recall ranks what you use higher and can keep answers with their citations.
@@ -262,7 +266,9 @@ endpoint in **Settings → AI provider** turns on:
 - summaries;
 - in-app Chat.
 
-Local endpoints are allowed by default. Embeddings must have 1,536 dimensions. See
+Local endpoints are allowed by default. The index holds 1,536-number embeddings: Cupel asks the
+endpoint for that length, so a model whose own length differs works if the endpoint shortens
+vectors on request (Gemini and Qwen3-Embedding endpoints usually do). See
 [AI agents & MCP](docs/agents.md#do-i-need-an-openai-key).
 
 ## Backups

@@ -30,5 +30,7 @@ expression: stable
       "entity": "person:<id1>",
       "entity_name": "Alice"
     }
-  ]
+  ],
+  "semantic": "off",
+  "semantic_note": "Search by meaning is off: no embedding model is set up (Settings, AI provider), so these results match on words and links only. A fact worded differently from the question may be missing; try the words it would use, or a person's or project's name."
 }
