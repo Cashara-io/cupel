@@ -125,7 +125,7 @@ pub mod test_hooks {
 /// provider configured. Having no embedding provider is not one: that install's search is words
 /// and links, and complete. Each notice once.
 #[derive(Default)]
-struct Notes(std::sync::Mutex<Vec<String>>);
+struct Notes(std::sync::Mutex<Vec<String>>, std::sync::atomic::AtomicBool);
 
 impl Notes {
     fn add(&self, notice: String) {
@@ -133,6 +133,13 @@ impl Notes {
         if !v.contains(&notice) {
             v.push(notice);
         }
+    }
+    /// No embedding provider: this recall matched on words and links only (not an incomplete search).
+    fn semantic_off(&self) {
+        self.1.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn was_semantic_off(&self) -> bool {
+        self.1.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn into_vec(self) -> Vec<String> {
         self.0.into_inner().unwrap_or_else(|e| e.into_inner())
@@ -156,6 +163,8 @@ fn arm_label(name: &str) -> &'static str {
 pub struct Recalled {
     pub items: Vec<RecallItem>,
     pub incomplete: Vec<String>,
+    /// No embedding provider, so the semantic arms did not run: words and links only.
+    pub semantic_off: bool,
     /// The spaces this recall searched (ids) and their names, for what a caller returns alongside the
     /// facts from the same spaces.
     pub searched: Vec<RecordId>,
@@ -633,6 +642,7 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
         }
         // no provider is a supported way to run (search on words and links), not an incomplete search
         if !embeddings::available(db, settings, owner).await {
+            notes.semantic_off();
             return AppResult::Ok(None);
         }
         let spec = embeddings::spec_for(db, settings, owner).await?.tag();
@@ -1217,7 +1227,8 @@ pub async fn recall_with(
 
     let rrf = fuse(&arms, &coverage);
     if rrf.is_empty() {
-        return Ok(Recalled { items: Vec::new(), incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() });
+        let semantic_off = notes.was_semantic_off();
+        return Ok(Recalled { items: Vec::new(), semantic_off, incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() });
     }
 
     // Hydrate each candidate in the vault it came from; authorization is re-checked there.
@@ -1302,7 +1313,8 @@ pub async fn recall_with(
         Some(budget) => fit_budget(scored, budget),
         None => scored,
     };
-    Ok(Recalled { items, incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() })
+    let semantic_off = notes.was_semantic_off();
+    Ok(Recalled { items, semantic_off, incomplete: notes.into_vec(), searched: rs.vaults.clone(), space_names: rs.names.clone() })
 }
 
 /// The caller's decayed heat for the entities the candidates are about, in one query: the third boost

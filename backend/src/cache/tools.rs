@@ -61,7 +61,7 @@ pub async fn recall_tool(
     }
     // no embedding model: say so, so the agent can tell the person a paraphrase may have missed
     // (absent when search by meaning ran, the same shape as before)
-    if !query.trim().is_empty() && !crate::embeddings::service::available(db, settings, owner).await {
+    if recalled.semantic_off {
         out["semantic"] = json!("off");
         out["semantic_note"] = json!(SEMANTIC_OFF_NOTE);
     }
