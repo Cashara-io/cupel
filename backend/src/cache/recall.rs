@@ -89,13 +89,21 @@ fn deadline() -> Duration {
     crate::deadline::left(REPLY_RESERVE).map_or(own, |left| own.min(left))
 }
 
-/// [`ARM_DEADLINE`], unless a test shortened it ([`test_hooks`]).
+/// [`ARM_DEADLINE`], or `EUNOMIA_RECALL_ARM_DEADLINE_MS` when the operator set it (a slow embedding
+/// provider needs more than 4 seconds), unless a test shortened it ([`test_hooks`]).
 fn arm_deadline() -> Duration {
     #[cfg(feature = "test-support")]
     if let Some(d) = test_hooks::deadline() {
         return d;
     }
-    ARM_DEADLINE
+    static CONFIGURED: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *CONFIGURED.get_or_init(|| arm_deadline_from(std::env::var("EUNOMIA_RECALL_ARM_DEADLINE_MS").ok().as_deref()))
+}
+
+/// The deadline `raw` asks for: whole milliseconds from 500 to 60,000. Anything else (unset, not a
+/// number, outside that range) keeps [`ARM_DEADLINE`], so a typo cannot make recall hang or never wait.
+fn arm_deadline_from(raw: Option<&str>) -> Duration {
+    raw.and_then(|v| v.trim().parse::<u64>().ok()).filter(|ms| (500..=60_000).contains(ms)).map_or(ARM_DEADLINE, Duration::from_millis)
 }
 
 /// Test-support builds only: make one part of recall hang (so it hits its deadline) and shorten the
@@ -628,37 +636,69 @@ struct QueryVector {
     spec: String,
 }
 
-/// Embeds the query under [`ARM_DEADLINE`]. `None` (and the semantic arms contribute nothing) without a
-/// working provider, on a provider error, or past the deadline.
-async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: &str, notes: &Notes) -> Option<QueryVector> {
+/// How long a query embedding that missed recall's deadline may keep running, so its vector still
+/// reaches the cache.
+const EMBED_FINISH_CAP: Duration = Duration::from_secs(30);
+
+/// How embedding the query ended: no provider is configured, or the vector (`None` when the provider
+/// returned one of the wrong length).
+enum Embedded {
+    Off,
+    Done(Option<QueryVector>),
+}
+
+async fn embed_query(db: &OrgDb, settings: &Settings, owner: &RecordId, query: &str) -> AppResult<Embedded> {
     use crate::embeddings::service as embeddings;
+    #[cfg(feature = "test-support")]
+    if test_hooks::hangs("embedding") {
+        std::future::pending::<()>().await;
+    }
+    // no provider is a supported way to run (search on words and links), not an incomplete search
+    if !embeddings::available(db, settings, owner).await {
+        return Ok(Embedded::Off);
+    }
+    let spec = embeddings::spec_for(db, settings, owner).await?.tag();
+    let vector = embeddings::embed(db, settings, &[query.to_string()], owner).await?.into_iter().next().unwrap_or_default();
+    Ok(Embedded::Done((vector.len() == embeddings::dim()).then_some(QueryVector { vector, spec })))
+}
+
+/// Embeds the query, waiting up to [`deadline`]. `None` (and the semantic arms contribute nothing)
+/// without a working provider, on a provider error, or past the deadline.
+///
+/// The embedding runs as its own task. A recall that gives up on it does not cancel the request: the
+/// provider has already been asked (a free key counts it against its quota either way), and when the
+/// answer comes `embed` stores the vector, so the next recall of the same words finds it in the cache
+/// instead of paying for it again. The task stops after [`EMBED_FINISH_CAP`].
+async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: &str, notes: &Notes) -> Option<QueryVector> {
     if query.trim().is_empty() {
         return None;
     }
-    let fut = async {
-        #[cfg(feature = "test-support")]
-        if test_hooks::hangs("embedding") {
-            std::future::pending::<()>().await;
-        }
-        // no provider is a supported way to run (search on words and links), not an incomplete search
-        if !embeddings::available(db, settings, owner).await {
-            notes.semantic_off();
-            return AppResult::Ok(None);
-        }
-        let spec = embeddings::spec_for(db, settings, owner).await?.tag();
-        let vector = embeddings::embed(db, settings, &[query.to_string()], owner).await?.into_iter().next().unwrap_or_default();
-        Ok((vector.len() == embeddings::dim()).then_some(QueryVector { vector, spec }))
-    };
+    let (db, settings, owner, text) = (db.clone(), settings.clone(), owner.clone(), query.to_string());
+    let task = tokio::spawn(async move {
+        tokio::time::timeout(EMBED_FINISH_CAP, embed_query(&db, &settings, &owner, &text))
+            .await
+            .unwrap_or_else(|_| Err(AppError::internal(format!("embedding the query took longer than {EMBED_FINISH_CAP:?}"))))
+    });
     let allowed = deadline();
-    match tokio::time::timeout(allowed, fut).await {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => {
+    // dropping the join handle when the deadline passes detaches the task; it keeps running
+    match tokio::time::timeout(allowed, task).await {
+        Ok(Ok(Ok(Embedded::Off))) => {
+            notes.semantic_off();
+            None
+        }
+        Ok(Ok(Ok(Embedded::Done(v)))) => v,
+        Ok(Ok(Err(e))) => {
             tracing::warn!("recall: semantic arms skipped: {}", e.message);
             notes.add("semantic search skipped: embedding the query failed".into());
             None
         }
+        Ok(Err(e)) => {
+            tracing::warn!("recall: semantic arms skipped: the embedding task stopped: {e}");
+            notes.add("semantic search skipped: embedding the query failed".into());
+            None
+        }
         Err(_) => {
-            tracing::warn!("recall: query embedding timed out after {allowed:?}");
+            tracing::warn!("recall: query embedding timed out after {allowed:?}; it finishes in the background and is cached");
             notes.add("semantic search skipped: embedding the query timed out".into());
             None
         }
@@ -1483,6 +1523,19 @@ mod tests {
         assert_eq!(memory_text_terms("mlp 4-10"), vec!["mlp", "mlp 4", "mlp 10"]);
         assert_eq!(memory_text_terms("ece4179 port 8001"), vec!["ece4179", "port", "port 8001"]);
         assert_eq!(memory_text_terms("2026"), vec!["2026"]);
+    }
+
+    #[test]
+    fn the_arm_deadline_follows_the_setting_only_inside_its_bounds() {
+        use std::time::Duration as Wait;
+        assert_eq!(arm_deadline_from(None), ARM_DEADLINE);
+        assert_eq!(arm_deadline_from(Some("10000")), Wait::from_millis(10_000));
+        assert_eq!(arm_deadline_from(Some(" 7500 ")), Wait::from_millis(7_500));
+        assert_eq!(arm_deadline_from(Some("500")), Wait::from_millis(500));
+        assert_eq!(arm_deadline_from(Some("60000")), Wait::from_millis(60_000));
+        for bad in ["", "abc", "4s", "-1", "0", "499", "60001", "1.5"] {
+            assert_eq!(arm_deadline_from(Some(bad)), ARM_DEADLINE, "{bad:?} keeps the default");
+        }
     }
 
     use super::*;
