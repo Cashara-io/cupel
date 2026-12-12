@@ -150,4 +150,39 @@ mod tests {
         assert_eq!(ring.dropped.load(Ordering::Relaxed), 1000);
         assert!(ring.snapshot().contains("dropped_events"));
     }
+    #[test]
+    fn embeddings_http_error_event_is_allowlisted_and_bounded() {
+        let spec = EVENTS.get("diagnostics.embeddings_http_error").expect("embeddings_http_error in allowlist");
+        assert_eq!(spec.target, "eunomia_backend::ai");
+        assert_eq!(spec.message, "embeddings HTTP error");
+        assert_eq!(spec.fields.len(), 1);
+        assert_eq!(spec.fields.get("status"), Some(&[100, 599]));
+        let ring = Arc::new(LogBuffer::default());
+        let subscriber = tracing_subscriber::registry().with(SafeLogs { ring: ring.clone(), stdout: false });
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(name: "diagnostics.embeddings_http_error", target: "eunomia_backend::ai", status = 429_u16, body = "BODY_CANARY", model = "MODEL_CANARY", url = "https://URL_CANARY.example", extra = 987654321_u64, "RAW_CANARY");
+            tracing::warn!(name: "diagnostics.embeddings_http_error", target: "eunomia_backend::ai", status = 99_u16, "embeddings HTTP error");
+            tracing::warn!(name: "diagnostics.embeddings_http_error", target: "eunomia_backend::ai", status = 600_u16, "embeddings HTTP error");
+        });
+        let text = ring.snapshot();
+        for secret in ["BODY_CANARY", "MODEL_CANARY", "URL_CANARY", "RAW_CANARY", "987654321"] { assert!(!text.contains(secret), "secret survived: {secret}"); }
+        let rows: Vec<Value> = text.lines().skip(1).map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["level"], "WARN");
+        assert_eq!(rows[0]["name"], "diagnostics.embeddings_http_error");
+        assert_eq!(rows[0]["target"], "eunomia_backend::ai");
+        assert_eq!(rows[0]["message"], "embeddings HTTP error");
+        assert_eq!(rows[0]["fields"], json!({"status": 429}));
+        assert_eq!(rows[1]["fields"], json!({}));
+        assert_eq!(rows[2]["fields"], json!({}));
+        let filtered: Vec<Value> = filter_container(&format!("{}\n{}\n{}\n",
+            json!({"level": "WARN", "name": "diagnostics.embeddings_http_error", "target": "eunomia_backend::ai", "fields": {"status": 429, "body": "BODY_CANARY"}}),
+            json!({"level": "WARN", "name": "diagnostics.embeddings_http_error", "target": "eunomia_backend::ai", "fields": {"status": 99}}),
+            json!({"level": "WARN", "name": "diagnostics.embeddings_http_error", "target": "eunomia_backend::ai", "fields": {"status": 600}}),
+        )).lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(filtered[0]["message"], "embeddings HTTP error");
+        assert_eq!(filtered[0]["fields"], json!({"status": 429}));
+        assert_eq!(filtered[1]["fields"], json!({}));
+        assert_eq!(filtered[2]["fields"], json!({}));
+    }
 }

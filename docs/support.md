@@ -42,8 +42,9 @@ named, bounded integer fields. Other messages are replaced with `<redacted>`.
 Arbitrary numeric fields, formatted messages and string/span values are omitted.
 The same allowlist applies to backend stdout, the ring and container logs.
 The current allowlist contains worker-started events with concurrency from 1 to
-1,024, worker-stopped events with released counts from 0 to 100,000, and job-done
-events with no fields. Values must be integers, not booleans, floats or strings.
+1,024, worker-stopped events with released counts from 0 to 100,000, job-done
+events with no fields, and embeddings HTTP error events with status codes from
+100 to 599. Values must be integers, not booleans, floats or strings.
 Container records must be whole JSON lines; embedded JSON in prose is never parsed.
 The ring uses `try_lock`, drops events under contention and includes drop counts.
 Snapshots clone `Arc` references under the lock and copy bytes after releasing it.

@@ -606,6 +606,8 @@ impl Grant {
             })?;
         let status = resp.status();
         if !status.is_success() {
+            // Transport failures (e.g. connect errors) have no HTTP status and are out of scope here.
+            tracing::warn!(name: "diagnostics.embeddings_http_error", status = status.as_u16(), "embeddings HTTP error");
             let text = resp.text().await.unwrap_or_default();
             meter.discard();
             if matches!(status.as_u16(), 400 | 422) {
