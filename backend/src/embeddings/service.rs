@@ -20,7 +20,8 @@
 //! vector for the same text.
 
 use surrealdb::types::SurrealValue;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError};
 
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
@@ -258,6 +259,45 @@ struct EmbedCacheRow {
     vector: Vec<f32>,
 }
 
+/// One lock per cache key that is being embedded right now (see [`Flight`]).
+static IN_FLIGHT: LazyLock<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+
+/// Holds the lock of every key it was made for until it is dropped, so only one caller at a time asks the
+/// provider for a given text. A second caller (a write's own embed and its supersede check do this) waits
+/// here, then finds the first one's vector in the cache instead of asking, and paying, again.
+///
+/// Keys are taken in sorted order, so two callers with overlapping sets of texts cannot wait on each
+/// other. A key's entry is removed from the table once nobody holds or waits on it.
+struct Flight {
+    keys: Vec<String>,
+    guards: Vec<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Flight {
+    async fn enter(keys: impl IntoIterator<Item = String>) -> Flight {
+        let keys: Vec<String> = keys.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
+        let mut guards = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let lock = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner).entry(key.clone()).or_default().clone();
+            guards.push(lock.lock_owned().await);
+        }
+        Flight { keys, guards }
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.guards.clear();
+        let mut table = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        for key in &self.keys {
+            // the table's own handle is the only one left: nobody holds this key or waits for it
+            if table.get(key).is_some_and(|lock| Arc::strong_count(lock) == 1) {
+                table.remove(key);
+            }
+        }
+    }
+}
+
 /// Embed `texts`, using the SurrealDB-backed memo (`embed_cache`) for ones
 /// seen before under the same [`EmbedSpec`]. Nothing is cached unless the
 /// whole response validated.
@@ -283,7 +323,20 @@ pub async fn embed(db: &OrgDb, settings: &Settings, texts: &[String], owner: &Re
     let rows: Vec<EmbedCacheRow> = res.take(0)?;
     let mut cached: HashMap<String, Vec<f32>> = rows.into_iter().map(|r| (r.text_hmac, r.vector)).collect();
 
-    let missing_idx: Vec<usize> = keys.iter().enumerate().filter(|(_, k)| !cached.contains_key(*k)).map(|(i, _)| i).collect();
+    let mut missing_idx: Vec<usize> = keys.iter().enumerate().filter(|(_, k)| !cached.contains_key(*k)).map(|(i, _)| i).collect();
+    // Kept until the vectors are cached below: another caller embedding the same text waits here instead of
+    // sending a second request, then reads what this one stored.
+    let _flight = if missing_idx.is_empty() {
+        None
+    } else {
+        let flight = Flight::enter(missing_idx.iter().map(|&i| keys[i].clone())).await;
+        let still_missing: Vec<String> = missing_idx.iter().map(|&i| keys[i].clone()).collect();
+        let mut res = store::cache::EMBED_CACHE_GET.on(db).bind(("keys", still_missing)).await?;
+        let rows: Vec<EmbedCacheRow> = res.take(0)?;
+        cached.extend(rows.into_iter().map(|r| (r.text_hmac, r.vector)));
+        missing_idx.retain(|&i| !cached.contains_key(&keys[i]));
+        Some(flight)
+    };
     if !missing_idx.is_empty() {
         let fresh_texts: Vec<String> = missing_idx.iter().map(|&i| texts[i].clone()).collect();
         let vecs = match &grant {
@@ -330,6 +383,43 @@ mod tests {
 
     fn datum(index: usize, embedding: Vec<f32>) -> EmbeddingDatum {
         EmbeddingDatum { index, embedding }
+    }
+
+    use std::time::Duration;
+
+    fn keys(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| format!("flight-test-{n}")).collect()
+    }
+
+    #[tokio::test]
+    async fn a_second_caller_waits_until_the_first_has_finished_the_same_text() {
+        let first = Flight::enter(keys(&["wait"])).await;
+        let waiter = tokio::spawn(async { drop(Flight::enter(keys(&["wait"])).await) });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiter.is_finished(), "it waits while the first still holds the text");
+        drop(first);
+        tokio::time::timeout(Duration::from_secs(2), waiter).await.expect("it goes on once the first is done").unwrap();
+    }
+
+    #[tokio::test]
+    async fn different_texts_do_not_wait_for_each_other() {
+        let _a = Flight::enter(keys(&["one"])).await;
+        tokio::time::timeout(Duration::from_secs(2), Flight::enter(keys(&["two"]))).await.expect("another text is not held up");
+    }
+
+    #[tokio::test]
+    async fn callers_with_overlapping_texts_in_any_order_do_not_deadlock() {
+        let both = |order: Vec<String>| tokio::spawn(async move { for _ in 0..50 { drop(Flight::enter(order.clone()).await) } });
+        let (a, b) = (both(keys(&["x", "y", "z"])), both(keys(&["z", "y", "x", "y"])));
+        tokio::time::timeout(Duration::from_secs(5), async { a.await.unwrap(); b.await.unwrap() }).await.expect("no deadlock");
+    }
+
+    #[tokio::test]
+    async fn the_lock_table_is_emptied_when_nobody_holds_or_waits() {
+        let ks = keys(&["tidy-a", "tidy-b"]);
+        drop(Flight::enter(ks.clone()).await);
+        let table = IN_FLIGHT.lock().unwrap();
+        assert!(ks.iter().all(|k| !table.contains_key(k)), "entries do not pile up");
     }
 
     #[test]
