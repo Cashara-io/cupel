@@ -13,5 +13,10 @@
     "target": "eunomia_backend::jobs::worker",
     "message": "job done",
     "fields": {}
+  },
+  "diagnostics.embeddings_http_error": {
+    "target": "eunomia_backend::ai",
+    "message": "embeddings HTTP error",
+    "fields": {"status": [100, 599]}
   }
 }
