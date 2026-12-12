@@ -173,15 +173,17 @@ pub struct JobError {
     pub code: ErrorCode,
     pub message: String,
     pub retry: bool,
+    /// The least the retry should wait: what a rate-limited provider asked for. `None` leaves it to the backoff.
+    pub retry_after: Option<Duration>,
 }
 
 impl JobError {
     pub fn retryable(code: ErrorCode, message: impl Into<String>) -> Self {
-        JobError { code, message: message.into(), retry: true }
+        JobError { code, message: message.into(), retry: true, retry_after: None }
     }
 
     pub fn permanent(code: ErrorCode, message: impl Into<String>) -> Self {
-        JobError { code, message: message.into(), retry: false }
+        JobError { code, message: message.into(), retry: false, retry_after: None }
     }
 }
 
@@ -189,7 +191,7 @@ impl From<AppError> for JobError {
     /// A 4xx means the input is wrong and a retry cannot help, except a write conflict.
     fn from(e: AppError) -> Self {
         let retry = !e.status.is_client_error() || e.code == ErrorCode::DbConflict;
-        JobError { code: e.code, message: e.source.unwrap_or(e.message), retry }
+        JobError { code: e.code, message: e.source.unwrap_or(e.message), retry, retry_after: e.retry_after_secs.map(Duration::from_secs) }
     }
 }
 
@@ -341,7 +343,7 @@ pub async fn complete(db: &ControlDb, job: &Job, worker: &str) -> AppResult<bool
 /// Record a failed attempt: retry after exponential backoff with jitter, or dead-letter.
 /// Returns the new status, or `None` if the lease was already lost.
 pub async fn fail(db: &ControlDb, job: &Job, worker: &str, err: &JobError, retry_base: Duration) -> AppResult<Option<String>> {
-    let delay = backoff(job.attempts, retry_base);
+    let delay = retry_delay(job.attempts, retry_base, err.retry_after);
     let mut res = with_retry(|| async {
         q::FAIL
             .on(db)
@@ -368,6 +370,11 @@ pub fn backoff(attempts: i64, base: Duration) -> Duration {
     let exp = (attempts.clamp(1, 30) - 1) as u32;
     let full = base.saturating_mul(1u32 << exp.min(20)).min(RETRY_MAX);
     full.mul_f64(rand::thread_rng().gen_range(0.5..=1.0))
+}
+
+/// [`backoff`], but never sooner than a rate-limited provider asked (`retry_after`), within `RETRY_MAX`.
+pub fn retry_delay(attempts: i64, base: Duration, retry_after: Option<Duration>) -> Duration {
+    backoff(attempts, base).max(retry_after.unwrap_or_default()).min(RETRY_MAX)
 }
 
 /// Give back every lease `worker` holds (graceful shutdown), refunding the attempt.
@@ -420,6 +427,19 @@ mod tests {
             assert!(d3 >= Duration::from_secs(20) && d3 <= Duration::from_secs(40), "{d3:?}");
             assert!(backoff(50, base) <= RETRY_MAX);
         }
+    }
+
+    #[test]
+    fn a_retry_waits_at_least_as_long_as_the_provider_asked() {
+        let base = Duration::from_secs(5);
+        for _ in 0..50 {
+            assert!(retry_delay(1, base, Some(Duration::from_secs(44))) >= Duration::from_secs(44), "the floor holds against a short backoff");
+            assert!(retry_delay(1, base, None) <= base, "without a floor it is the plain backoff");
+            assert!(retry_delay(1, base, Some(Duration::from_secs(10 * 60 * 60))) <= RETRY_MAX, "and never past the cap");
+        }
+        let limited = AppError { retry_after_secs: Some(44), ..AppError::internal("429") };
+        assert_eq!(JobError::from(limited).retry_after, Some(Duration::from_secs(44)));
+        assert_eq!(JobError::from(AppError::internal("x")).retry_after, None);
     }
 
     #[test]
