@@ -365,7 +365,7 @@ pub struct WriteMemoryOut {
 /// the one place every public function in this module resolves its scope.
 async fn resolve_vault(db: &OrgDb, owner: &RecordId, vault_id: Option<&RecordId>, action: Action) -> AppResult<RecordId> {
     match vault_id {
-        None => vaults_service::default_vault_id(db, owner).await,
+        None => vaults_service::default_vault_for(db, owner, action).await,
         Some(v) => Ok(authz::authorize(db, owner, action, v).await?.vault().clone()),
     }
 }

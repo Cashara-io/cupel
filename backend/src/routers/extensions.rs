@@ -141,7 +141,7 @@ async fn vault_of(state: &OrgState, user: &User, v: Option<&str>) -> AppResult<O
         .ok()
         .filter(|r: &RecordId| r.table() == "vault")
         .ok_or_else(|| AppError::coded(ErrorCode::VaultNotFound, "Vault not found."))?;
-    authz::ensure_member(&state.db, &user.id, &rid).await?;
+    authz::ensure_writer(&state.db, &user.id, &rid).await?;
     Ok(Some(rid))
 }
 

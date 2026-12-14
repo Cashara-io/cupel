@@ -32,7 +32,7 @@ export function peopleLine(vault: Vault, members: VaultMember[] | null): string 
 export function RoleChip({ role }: { role: VaultRole }) {
   return (
     <span className="text-[13px] shrink-0" style={{ color: "var(--ink-dim)" }}>
-      {role === "owner" ? "Owner" : "Member"}
+      {role === "owner" ? "Owner" : role === "viewer" ? "Viewer" : "Member"}
     </span>
   );
 }

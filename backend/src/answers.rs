@@ -144,7 +144,7 @@ fn text(field: &str, value: &str, max: usize) -> AppResult<String> {
 pub async fn save(db: &OrgDb, owner: &RecordId, vault: Option<&RecordId>, question: &str, answer: &str, cited: &[String]) -> AppResult<SavedAnswerOut> {
     authz::require_scope(Action::WriteMemories.scope())?;
     let vault = match vault {
-        None => crate::vaults::service::default_vault_id(db, owner).await?,
+        None => crate::vaults::service::default_vault_for(db, owner, Action::WriteMemories).await?,
         Some(v) => authz::authorize(db, owner, Action::WriteMemories, v).await?.vault().clone(),
     };
     if !enabled(db) {

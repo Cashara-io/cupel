@@ -88,7 +88,7 @@ pub async fn audit(state: &OrgState, user: &RecordId, action: &str, outcome: &st
 
 // ---------------------------------------------------------------- who may
 
-/// `owner`, `member` or `None` (not an active member).
+/// `owner`, `member`, `viewer` or `None` (not an active member).
 pub async fn vault_role(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppResult<Option<String>> {
     #[derive(Deserialize, SurrealValue)]
     struct Row {
@@ -97,7 +97,11 @@ pub async fn vault_role(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppRes
         role: String,
     }
     let rows: Vec<Row> = crate::store::vaults::MEMBERSHIP_ACTIVE.on(db).bind(("vault", vault.clone())).bind(("user", user.clone())).await?.check()?.take(0)?;
-    Ok(rows.into_iter().next().map(|r| if r.role == "owner" { "owner".to_string() } else { "member".to_string() }))
+    Ok(rows.into_iter().next().map(|r| match authz::Role::parse(&r.role) {
+        authz::Role::Owner => "owner".to_string(),
+        authz::Role::Member => "member".to_string(),
+        authz::Role::Viewer => "viewer".to_string(),
+    }))
 }
 
 /// Whether `user` manages what is in `vault`: an org owner or instance admin (`org_manager`, which the
@@ -520,6 +524,8 @@ pub async fn fill(state: &OrgState, user: &RecordId, org_manager: bool, raw_id: 
         // the MCP rule: whoever completes the request is whoever it was for (and no co-member fills another's slot)
         return Err(AppError::coded(ErrorCode::AuthForbidden, "Only the person whose agent asked can fill this request."));
     }
+    // a role can change between the ask and the fill: a viewer never stores into the vault
+    authz::ensure_writer(&state.db, user, &r.vault).await?;
     if r.effective_status() != "pending" {
         return Err(AppError::coded(ErrorCode::SecretRequestClosed, format!("This request is {} and can no longer be filled.", r.effective_status())));
     }
@@ -650,7 +656,9 @@ fn held_out(m: HeldMeta, can_manage: bool) -> HeldOut {
 }
 
 async fn may_manage(db: &OrgDb, user: &RecordId, org_manager: bool, m: &HeldMeta) -> AppResult<bool> {
-    Ok(m.created_by == *user || manages_vault(db, user, org_manager, &m.vault).await?)
+    // whoever filled a secret manages it only while they may still write to its vault
+    let creator = m.created_by == *user && authz::ensure_writer(db, user, &m.vault).await.is_ok();
+    Ok(creator || manages_vault(db, user, org_manager, &m.vault).await?)
 }
 
 pub async fn list_held(state: &OrgState, user: &RecordId, org_manager: bool) -> AppResult<Vec<HeldOut>> {

@@ -193,7 +193,7 @@ async fn save(state: &OrgState, owner: &RecordId, mut a: SaveArgs) -> AppResult<
     a.body = crate::redact::redact(&a.body, &mut redacted);
     validate(&a.name, &a.description, &a.body)?;
     let vault = match a.vault_id.as_deref() {
-        None => default_vault_id(&state.db, owner).await?,
+        None => crate::vaults::service::default_vault_for(&state.db, owner, Action::WriteMemories).await?,
         Some(v) => authz::authorize(&state.db, owner, Action::WriteMemories, &parse_vault(v)?).await?.vault().clone(),
     };
     // for the change log only: two saves of a new name racing may both say `created`

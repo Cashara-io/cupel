@@ -120,7 +120,7 @@ export default function TwinArea({
               >
                 <VaultChip tone={vaultTone(v.kind)} name={v.name} />
                 <span className="text-detail">
-                  {v.role === "owner" ? "Owner" : "Member"}
+                  {v.role === "owner" ? "Owner" : v.role === "viewer" ? "Viewer" : "Member"}
                 </span>
               </Link>
             ))}

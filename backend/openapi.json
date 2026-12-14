@@ -21508,7 +21508,7 @@
         "properties": {
           "role": {
             "type": "string",
-            "description": "`owner` or `member`"
+            "description": "`owner`, `member` or `viewer`"
           }
         }
       },

@@ -232,7 +232,7 @@ class Eunomia:
         return [_pick(Member, m) for m in res]
 
     def invite_member(self, vault_id: str, email: str, role: str = "member") -> InviteResult:
-        """POST /api/vaults/{id}/members"""
+        """POST /api/vaults/{id}/members. role is "owner", "member" or "viewer"."""
         body = {"email": email, "role": role}
         return _pick(InviteResult, self._request("POST", f"/api/vaults/{self._seg(vault_id)}/members", body))
 

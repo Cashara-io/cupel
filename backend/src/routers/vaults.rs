@@ -332,7 +332,7 @@ async fn remove_member(
 
 #[derive(Deserialize, utoipa::ToSchema)]
 struct RoleRequest {
-    /// `owner` or `member`
+    /// `owner`, `member` or `viewer`
     role: String,
 }
 

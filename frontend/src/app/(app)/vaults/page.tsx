@@ -115,7 +115,7 @@ function InvitationsPanel() {
               {inv.vault_name}
             </div>
             <div className="label mt-0.5">
-              {inviterWords(inv.invited_by)} invited you as {inv.role === "owner" ? "an owner" : "a member"}
+              {inviterWords(inv.invited_by)} invited you as {inv.role === "owner" ? "an owner" : inv.role === "viewer" ? "a viewer" : "a member"}
               {inv.vault_kind === "org" ? " of a team space" : ""}
               {ago(inv.created_at) ? ` · ${ago(inv.created_at)}` : ""}
             </div>

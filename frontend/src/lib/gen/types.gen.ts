@@ -3910,7 +3910,7 @@ export type RoleChange = {
 
 export type RoleRequest = {
     /**
-     * `owner` or `member`
+     * `owner`, `member` or `viewer`
      */
     role: string;
 };

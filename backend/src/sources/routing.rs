@@ -185,7 +185,8 @@ impl Router {
     pub async fn load(db: &OrgDb, owner: &RecordId, source: &str, routing: &Routing) -> AppResult<Router> {
         let personal = vaults_service::personal_vault_id(db, owner).await.ok();
         // the owner's memberships, not the credential's: a sync acts for the connector's owner
-        let rows: Vec<MemberRow> = store::vaults::ACCESSIBLE_IDS.on(db).bind(("user", owner.clone())).await?.take(0)?;
+        // only where the owner may write: a viewer's records never land in the space they only read
+        let rows: Vec<MemberRow> = store::vaults::WRITABLE_IDS.on(db).bind(("user", owner.clone())).await?.take(0)?;
         let writable: Vec<RecordId> = rows.into_iter().map(|r| r.vault).collect();
         // `Some(None)`: the personal vault; `None`: not a vault the owner may write (logged)
         let resolve = |given: &str| -> Option<Option<RecordId>> {
@@ -244,16 +245,16 @@ impl Router {
 }
 
 /// Checks and tidies routing a user wants to save for `source`: known fields, non-empty values, at
-/// most [`MAX_RULES`] rules, and only vaults the user is an active member of.
+/// most [`MAX_RULES`] rules, and only vaults the user may write to (an active owner or member).
 pub async fn validate(db: &OrgDb, owner: &RecordId, source: &str, routing: Routing) -> AppResult<Routing> {
     if routing.rules.len() > MAX_RULES {
         return Err(AppError::bad_request(format!("at most {MAX_RULES} routing rules")));
     }
     let known = fields(source);
-    let vaults = vaults_service::accessible_vault_ids(db, owner).await?;
+    let vaults = vaults_service::writable_vault_ids(db, owner).await?;
     let check_vault = |given: &str| -> AppResult<String> {
         let id = crate::rid::parse(given.trim()).ok().filter(|v| v.table() == "vault" && vaults.contains(v));
-        id.map(|v| v.to_string()).ok_or_else(|| AppError::bad_request(format!("{given:?} is not a vault you are a member of")))
+        id.map(|v| v.to_string()).ok_or_else(|| AppError::bad_request(format!("{given:?} is not a vault you are a member of with write access")))
     };
     let default_vault = routing.default_vault.as_deref().filter(|v| !v.trim().is_empty()).map(check_vault).transpose()?;
     let mut rules = Vec::with_capacity(routing.rules.len());

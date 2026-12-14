@@ -487,12 +487,15 @@ async fn capture(state: &AppState, subject: &RecordId, row: &ErasureRow) -> Resu
             Err(e) => return Err(e),
         };
         let db = &org_state.db;
-        let others: Vec<MemberRow> = q::OTHER_MEMBERS.on(db).bind(("u", subject.clone())).await?.take(0)?;
+        let mut others: Vec<MemberRow> = q::OTHER_MEMBERS.on(db).bind(("u", subject.clone())).await?.take(0)?;
+        // owners, then members, then viewers; a stable sort keeps the longest-standing first within each
+        others.sort_by_key(|m| crate::authz::Role::parse(&m.role).rank());
         // every space someone else reads stays; its heir is the first reader who may inherit (none: the
         // person's own rows there go, everyone else's stay)
         let mut heir_of: HashMap<String, Option<(RecordId, bool)>> = HashMap::new();
         for m in others {
-            let eligible = !excluded.contains(&m.user.to_string());
+            // a viewer never inherits: taking over the rows, or the space itself, is more than reading it
+            let eligible = !excluded.contains(&m.user.to_string()) && crate::authz::Role::parse(&m.role) != crate::authz::Role::Viewer;
             let entry = heir_of.entry(m.vault).or_insert(None);
             if entry.is_none() && eligible {
                 *entry = Some((m.user, m.role == "owner"));

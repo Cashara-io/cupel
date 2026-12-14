@@ -5,7 +5,9 @@
 A vault is a separate scope for entities and memories. Everyone has a
 **personal vault**, where writes go by default. Make more for anything you
 want kept apart, like a project or service, a client, a team or your homelab. Invite people to
-share a vault, and they accept from the Vaults page. Roles are `owner` and `member`.
+share a vault, and they accept from the Vaults page. Roles are `owner`, `member` and `viewer`.
+A viewer can read the vault, see who is in it and leave. A viewer cannot add or
+change anything, clone, merge, invite, rename, delete, export or change settings.
 
 Agents can name a vault instead of using its id: every tool's `vault_id`
 takes a name, e.g. `memory_write` with `vault_id: "Acme"`. The memory skill
@@ -21,7 +23,8 @@ vaults only when you ask.
 
 **Isolation guarantees.** Every read and write checks that you are an
 active member of the vault right now: a pending invitation gives no access,
-and removing someone or leaving takes effect on the next call. A vault name
+and removing someone or leaving takes effect on the next call. A viewer's
+connector records, uploads and agent writes are refused for that vault. A vault name
 only matches vaults you belong to. Relations and entity merges stay inside one
 vault. Without a `vault_id`, `recall`, `reflect`, `entities_search` and
 `search` read your personal vault plus every org vault you belong to (each hit
