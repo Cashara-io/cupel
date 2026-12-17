@@ -662,6 +662,23 @@ async fn embed_query(db: &OrgDb, settings: &Settings, owner: &RecordId, query: &
     Ok(Embedded::Done((vector.len() == embeddings::dim()).then_some(QueryVector { vector, spec })))
 }
 
+/// Why the semantic arms were skipped when embedding the query failed. A provider that said how long
+/// to wait (a 429 or 503 with a retry delay) is rate limiting us, which the person can do something
+/// about, so say that and for how long instead of a bare "failed".
+fn embed_failure_note(retry_after_secs: Option<u64>) -> String {
+    let Some(secs) = retry_after_secs else {
+        return "semantic search skipped: embedding the query failed".to_string();
+    };
+    let wait = if secs < 90 {
+        format!("{secs} s")
+    } else if secs < 90 * 60 {
+        format!("{} min", secs.div_ceil(60))
+    } else {
+        format!("{} h", secs.div_ceil(3600))
+    };
+    format!("semantic search skipped: the embedding provider is rate limiting requests; try again in about {wait}")
+}
+
 /// Embeds the query, waiting up to [`deadline`]. `None` (and the semantic arms contribute nothing)
 /// without a working provider, on a provider error, or past the deadline.
 ///
@@ -689,7 +706,7 @@ async fn query_vector(db: &OrgDb, settings: &Settings, owner: &RecordId, query: 
         Ok(Ok(Ok(Embedded::Done(v)))) => v,
         Ok(Ok(Err(e))) => {
             tracing::warn!("recall: semantic arms skipped: {}", e.message);
-            notes.add("semantic search skipped: embedding the query failed".into());
+            notes.add(embed_failure_note(e.retry_after_secs));
             None
         }
         Ok(Err(e)) => {
@@ -1523,6 +1540,16 @@ mod tests {
         assert_eq!(memory_text_terms("mlp 4-10"), vec!["mlp", "mlp 4", "mlp 10"]);
         assert_eq!(memory_text_terms("ece4179 port 8001"), vec!["ece4179", "port", "port 8001"]);
         assert_eq!(memory_text_terms("2026"), vec!["2026"]);
+    }
+
+    #[test]
+    fn a_rate_limited_query_embedding_says_so_and_for_how_long() {
+        assert_eq!(embed_failure_note(None), "semantic search skipped: embedding the query failed");
+        let said = |s| embed_failure_note(Some(s));
+        assert!(said(44).ends_with("try again in about 44 s"));
+        assert!(said(90).ends_with("about 2 min"));
+        assert!(said(61_199).ends_with("about 17 h"));
+        assert!(said(61_199).contains("rate limiting"));
     }
 
     #[test]
