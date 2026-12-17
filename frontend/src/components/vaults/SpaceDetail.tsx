@@ -66,6 +66,7 @@ const QUIET_DANGER = `btn btn-ghost btn-sm text-[var(--ink-dim)]! ${RED_ON_HOVER
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const ROLE_OPTIONS = [
   { value: "viewer", label: "Viewer" },
+  { value: "contributor", label: "Contributor" },
   { value: "member", label: "Member" },
   { value: "owner", label: "Owner" },
 ];
@@ -286,7 +287,9 @@ export default function SpaceDetail({
       : (sent ??
         (role === "owner"
           ? "Owners can invite and remove people, rename the space and delete it."
-          : role === "viewer"
+          : role === "contributor"
+            ? "Contributors can read this space and add documents, and manage their own. They cannot change anything else. \"Add directly\" skips the invitation."
+            : role === "viewer"
             ? "Viewers can read this space and see who is in it. They cannot change anything. \"Add directly\" skips the invitation."
             : "Members can read and add memories. Nothing is shared until they accept. \"Add directly\" skips the invitation."));
 
@@ -412,7 +415,7 @@ export default function SpaceDetail({
                     <span className="flex-1 min-w-[140px] flex flex-col">
                       <span className="truncate text-[14px]">{p.email}</span>
                       <span className="text-[12px]" style={{ color: "var(--ink-dim)" }}>
-                        Invited as {p.role === "owner" ? "an owner" : p.role === "viewer" ? "a viewer" : "a member"}
+                        Invited as {p.role === "owner" ? "an owner" : p.role === "contributor" ? "a contributor" : p.role === "viewer" ? "a viewer" : "a member"}
                         {ago(p.created_at) ? ` · ${ago(p.created_at)}` : ""}. Not joined yet.
                       </span>
                     </span>

@@ -64,6 +64,7 @@ pub const MIGRATIONS: &[(u32, &str, &str)] = &[
     (51, "skills_as_resources", include_str!("../migrations/tenant/0051_skills_as_resources.surql")),
     (52, "vault_member_source", include_str!("../migrations/tenant/0052_vault_member_source.surql")),
     (53, "vault_member_viewer", include_str!("../migrations/tenant/0053_vault_member_viewer.surql")),
+    (54, "vault_member_contributor", include_str!("../migrations/tenant/0054_vault_member_contributor.surql")),
 ];
 
 /// The tenant schema version this code writes. An org database is current at this version.

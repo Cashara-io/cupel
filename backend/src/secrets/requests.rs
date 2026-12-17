@@ -88,7 +88,7 @@ pub async fn audit(state: &OrgState, user: &RecordId, action: &str, outcome: &st
 
 // ---------------------------------------------------------------- who may
 
-/// `owner`, `member`, `viewer` or `None` (not an active member).
+/// `owner`, `member`, `contributor`, `viewer` or `None` (not an active member).
 pub async fn vault_role(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppResult<Option<String>> {
     #[derive(Deserialize, SurrealValue)]
     struct Row {
@@ -100,6 +100,7 @@ pub async fn vault_role(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppRes
     Ok(rows.into_iter().next().map(|r| match authz::Role::parse(&r.role) {
         authz::Role::Owner => "owner".to_string(),
         authz::Role::Member => "member".to_string(),
+        authz::Role::Contributor => "contributor".to_string(),
         authz::Role::Viewer => "viewer".to_string(),
     }))
 }

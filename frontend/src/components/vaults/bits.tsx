@@ -29,10 +29,12 @@ export function peopleLine(vault: Vault, members: VaultMember[] | null): string 
 }
 
 /** A member's role in plain dim text, for anyone who can't change it. */
+const ROLE_LABEL: Record<string, string> = { owner: "Owner", member: "Member", contributor: "Contributor", viewer: "Viewer" };
+
 export function RoleChip({ role }: { role: VaultRole }) {
   return (
     <span className="text-[13px] shrink-0" style={{ color: "var(--ink-dim)" }}>
-      {role === "owner" ? "Owner" : role === "viewer" ? "Viewer" : "Member"}
+      {ROLE_LABEL[role] ?? "Member"}
     </span>
   );
 }

@@ -5,6 +5,7 @@ expression: stable
 {
   "id": "document:<id23>",
   "vault": "vault:<id2>",
+  "owner": "user:<id4>",
   "filename": "menu.csv",
   "media_type": "text/csv",
   "size_bytes": 36,

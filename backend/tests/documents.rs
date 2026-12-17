@@ -802,3 +802,179 @@ async fn review209_upload_rate_allows_honest_senders_and_cuts_off_trickles() {
         }
     }
 }
+
+/// A contributor's document is indexed and searchable like any other, but its chunks are never queued for
+/// entity extraction: extraction writes entities as the document's owner, which a contributor may not do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_contributors_document_is_indexed_but_never_extracted() {
+    use eunomia_backend::jobs::handlers::owner_may_extract;
+    use eunomia_backend::vaults::service as vaults;
+    let (app, _stop) = app().await;
+    let (db, control) = (app.db().await, app.control().clone());
+    let colleague = common::register(&app.state, "contributor@example.com").await;
+    let vault = common::sys(vaults::create_vault(&db, &control, &app.user.id, "Shared", "org")).await.unwrap();
+    let vault_rid = eunomia_backend::rid::parse(&vault.id).unwrap();
+    common::sys(vaults::invite_member(&db, &control, &app.user.id, &vault_rid, &colleague.email, "contributor")).await.unwrap();
+    common::sys(vaults::accept_invitation(&db, &control, &colleague.id, &vault_rid)).await.unwrap();
+
+    // the role lookup the job uses needs no request context
+    assert!(!owner_may_extract(&db, &colleague.id, Some(&vault_rid)).await.unwrap());
+    assert!(owner_may_extract(&db, &app.user.id, Some(&vault_rid)).await.unwrap());
+    assert!(owner_may_extract(&db, &colleague.id, None).await.unwrap());
+
+    let org = app.state.org(&app.user.org).await.unwrap();
+    let up = |text: &str| eunomia_backend::documents::Upload { filename: "n.txt".into(), media_type: Some("text/plain".into()), bytes: text.as_bytes().to_vec(), replace: None, vault: Some(vault.id.clone()) };
+    let theirs = common::sys(eunomia_backend::documents::upload(&org, &colleague.id, up("The contributor's heron census lists forty birds."))).await.unwrap();
+    let ours = common::sys(eunomia_backend::documents::upload(&org, &app.user.id, up("The member's otter census lists nine otters."))).await.unwrap();
+    for id in [&theirs.id, &ours.id] {
+        let start = Instant::now();
+        loop {
+            let doc = common::sys(eunomia_backend::documents::get(&org, &app.user.id, id, None)).await.unwrap();
+            if doc.document.status != "indexing" {
+                assert_eq!(doc.document.status, "ready", "{id}");
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "{id} still indexing");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    // both are searchable by the owner of the space
+    let hits = app.tool("search", json!({"query": "heron census", "mode": "keyword", "vault_id": vault.id})).await;
+    assert!(hits["results"].as_array().is_some_and(|r| !r.is_empty()), "the contributor's chunks are searchable: {hits}");
+    // only the member's document queued extraction; nothing failed or is waiting to retry
+    let extract_jobs = |owner: RecordId| {
+        let control = control.clone();
+        async move {
+            let mut res = control.test_raw().query("SELECT VALUE status FROM job WHERE kind = 'extract' AND owner = $owner").bind(("owner", owner)).await.unwrap();
+            res.take::<Vec<String>>(0).unwrap()
+        }
+    };
+    assert!(extract_jobs(colleague.id.clone()).await.is_empty(), "no extract job for a contributor's chunks");
+    assert_eq!(extract_jobs(app.user.id.clone()).await.len(), 1, "the member's document still extracts");
+    let mut res = control.test_raw().query("SELECT VALUE status FROM job WHERE status IN ['failed', 'dead'] OR attempts > 1").await.unwrap();
+    assert!(res.take::<Vec<String>>(0).unwrap().is_empty(), "no failing or retrying jobs");
+}
+
+/// A shared space with `app.user` as its owner and a second user as its contributor.
+async fn contributor_space(app: &TestApp) -> (models_user::User, eunomia_backend::state::OrgState, RecordId, String) {
+    use eunomia_backend::vaults::service as vaults;
+    let (db, control) = (app.db().await, app.control().clone());
+    let colleague = common::register(&app.state, "contrib@example.com").await;
+    let vault = common::sys(vaults::create_vault(&db, &control, &app.user.id, "Shared", "org")).await.unwrap();
+    let vault_rid = eunomia_backend::rid::parse(&vault.id).unwrap();
+    common::sys(vaults::invite_member(&db, &control, &app.user.id, &vault_rid, &colleague.email, "contributor")).await.unwrap();
+    common::sys(vaults::accept_invitation(&db, &control, &colleague.id, &vault_rid)).await.unwrap();
+    let org = app.state.org(&app.user.org).await.unwrap();
+    (colleague, org, vault_rid, vault.id)
+}
+
+fn text_upload(name: &str, text: &str, vault: &str, replace: Option<String>) -> eunomia_backend::documents::Upload {
+    eunomia_backend::documents::Upload { filename: name.into(), media_type: Some("text/plain".into()), bytes: text.as_bytes().to_vec(), replace, vault: Some(vault.into()) }
+}
+
+async fn ready(org: &eunomia_backend::state::OrgState, user: &RecordId, id: &str) {
+    let start = Instant::now();
+    loop {
+        let doc = common::sys(eunomia_backend::documents::get(org, user, id, None)).await.unwrap();
+        if doc.document.status != "indexing" {
+            assert_eq!(doc.document.status, "ready", "{id}");
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{id} still indexing");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A contributor may remove their own document only while nothing was built from it; the soft-deleted
+/// document of someone else reads as absent, not forbidden.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_contributor_cannot_remove_what_others_built_on_their_document() {
+    use eunomia_backend::documents as docs;
+    let (app, _stop) = app().await;
+    let (c, org, vault_rid, vault) = contributor_space(&app).await;
+    let db = app.db().await;
+    let owner = &app.user.id;
+    let refused = |e: &eunomia_backend::error::AppError, why: &str| {
+        assert_eq!((e.status, e.code.as_str()), (StatusCode::FORBIDDEN, "vault.forbidden"), "{why}: {e:?}");
+        assert!(e.message.contains("data others built from it"), "{why}: {}", e.message);
+    };
+
+    // a memory cites the contributor's document: delete, replace and re-index are refused
+    let built = common::sys(docs::upload(&org, &c.id, text_upload("built.txt", "heron census", &vault, None))).await.unwrap();
+    ready(&org, &c.id, &built.id).await;
+    let wrote = app.tool("memory_write", json!({"subject_name": "Heron", "subject_kind": "organisation", "text": "forty birds", "vault_id": vault})).await;
+    assert!(wrote.get("error").is_none(), "{wrote}");
+    let chunk: Vec<RecordId> = db.test_raw().query("SELECT VALUE id FROM cache_record WHERE payload.document_id = $d").bind(("d", built.id.clone())).await.unwrap().take(0).unwrap();
+    db.test_raw().query("UPDATE memory SET source = $c WHERE vault = $v").bind(("c", chunk[0].clone())).bind(("v", vault_rid.clone())).await.unwrap().check().unwrap();
+    refused(&common::sys(docs::delete(&org, &c.id, &built.id)).await.unwrap_err(), "delete");
+    refused(&common::sys(docs::reindex(&org, &c.id, &built.id)).await.unwrap_err(), "reindex");
+    refused(&common::sys(docs::upload(&org, &c.id, text_upload("built2.txt", "new", &vault, Some(built.id.clone())))).await.unwrap_err(), "replace");
+    assert!(common::sys(docs::get(&org, owner, &built.id, None)).await.is_ok(), "nothing was removed");
+
+    // imported values count too
+    let imported = common::sys(docs::upload(&org, &c.id, text_upload("table.txt", "a,b", &vault, None))).await.unwrap();
+    ready(&org, &c.id, &imported.id).await;
+    db.test_raw().query("CREATE entity_property SET vault = $v, entity = person:x, property = ontology_property:x, as_of = time::now(), origin = 'human', source = $d")
+        .bind(("v", vault_rid.clone())).bind(("d", eunomia_backend::rid::parse(&imported.id).unwrap())).await.unwrap().check().unwrap();
+    refused(&common::sys(docs::delete(&org, &c.id, &imported.id)).await.unwrap_err(), "delete with imported values");
+
+    // a member still removes it, and a contributor's untouched document is theirs to manage
+    assert!(common::sys(docs::delete(&org, owner, &built.id)).await.is_ok());
+    let clean = common::sys(docs::upload(&org, &c.id, text_upload("clean.txt", "nothing here", &vault, None))).await.unwrap();
+    ready(&org, &c.id, &clean.id).await;
+    assert!(common::sys(docs::reindex(&org, &c.id, &clean.id)).await.is_ok());
+    ready(&org, &c.id, &clean.id).await;
+    assert!(common::sys(docs::upload(&org, &c.id, text_upload("clean2.txt", "changed", &vault, Some(clean.id.clone())))).await.is_ok());
+    ready(&org, &c.id, &clean.id).await;
+    assert!(common::sys(docs::delete(&org, &c.id, &clean.id)).await.is_ok());
+
+    // someone else's soft-deleted document is not found, never the contributor refusal
+    let theirs = common::sys(docs::upload(&org, owner, text_upload("theirs.txt", "member doc", &vault, None))).await.unwrap();
+    ready(&org, owner, &theirs.id).await;
+    let live = common::sys(docs::delete(&org, &c.id, &theirs.id)).await.unwrap_err();
+    assert!(live.message.contains("contributors can add documents"), "{}", live.message);
+    db.test_raw().query("UPDATE $id SET status = 'deleted'").bind(("id", eunomia_backend::rid::parse(&theirs.id).unwrap())).await.unwrap().check().unwrap();
+    let gone = common::sys(docs::delete(&org, &c.id, &theirs.id)).await.unwrap_err();
+    assert_eq!(gone.status, StatusCode::NOT_FOUND, "{gone:?}");
+    assert!(common::sys(docs::delete(&org, owner, &theirs.id)).await.is_ok(), "the member can finish the cleanup");
+}
+
+/// Replacing someone else's document makes the replacer its owner (so it extracts as them) and retires
+/// the previous owner's chunks; a re-index keeps the owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replacing_anothers_document_moves_it_and_retires_the_old_chunks() {
+    use eunomia_backend::documents as docs;
+    let (app, _stop) = app().await;
+    let (c, org, _vault_rid, vault) = contributor_space(&app).await;
+    let db = app.db().await;
+    let owner = &app.user.id;
+    let doc = common::sys(docs::upload(&org, &c.id, text_upload("plan.txt", "The heron census lists forty birds.", &vault, None))).await.unwrap();
+    ready(&org, &c.id, &doc.id).await;
+    let owners = || async {
+        let rows: Vec<RecordId> = db.test_raw().query("SELECT VALUE owner FROM cache_record WHERE source = 'documents' AND payload.document_id = $d").bind(("d", doc.id.clone())).await.unwrap().take(0).unwrap();
+        rows
+    };
+    assert_eq!(owners().await, vec![c.id.clone()]);
+
+    // a re-index by the contributor keeps them as owner
+    common::sys(docs::reindex(&org, &c.id, &doc.id)).await.unwrap();
+    ready(&org, &c.id, &doc.id).await;
+    assert_eq!(owners().await, vec![c.id.clone()]);
+
+    // the vault's owner replaces it: the new revision is theirs, the old chunks are gone
+    common::sys(docs::upload(&org, owner, text_upload("plan2.txt", "The otter census lists nine otters.", &vault, Some(doc.id.clone())))).await.unwrap();
+    ready(&org, owner, &doc.id).await;
+    assert_eq!(owners().await, vec![owner.clone()], "only the new owner's chunks remain");
+    let got = common::sys(docs::get(&org, owner, &doc.id, None)).await.unwrap();
+    assert_eq!((got.text.as_str(), got.document.owner.as_str(), got.document.revision), ("The otter census lists nine otters.", owner.to_string().as_str(), 3));
+    let old = app.tool("search", json!({"query": "heron", "mode": "keyword", "vault_id": vault})).await;
+    assert!(old["results"].as_array().is_none_or(|r| r.is_empty()), "the old text is no longer searchable: {old}");
+    let new = app.tool("search", json!({"query": "otter", "mode": "keyword", "vault_id": vault})).await;
+    assert!(new["results"].as_array().is_some_and(|r| !r.is_empty()), "{new}");
+    // extraction now runs for the chunks (they are the owner's), and the contributor can no longer manage it
+    let mut res = app.control().test_raw().query("SELECT VALUE owner FROM job WHERE kind = 'extract'").await.unwrap();
+    let job_owners: Vec<RecordId> = res.take(0).unwrap();
+    assert!(job_owners.contains(owner) && !job_owners.contains(&c.id), "{job_owners:?}");
+    let e = common::sys(docs::delete(&org, &c.id, &doc.id)).await.unwrap_err();
+    assert_eq!(e.status, StatusCode::FORBIDDEN);
+}

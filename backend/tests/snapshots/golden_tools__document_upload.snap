@@ -5,6 +5,7 @@ expression: stable
 {
   "id": "document:<id20>",
   "vault": "vault:<id2>",
+  "owner": "user:<id4>",
   "filename": "anvil-budget.md",
   "media_type": "text/markdown",
   "size_bytes": 50,

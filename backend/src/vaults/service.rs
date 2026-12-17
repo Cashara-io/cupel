@@ -2,8 +2,8 @@
 //! that more than one user can belong to. Access is membership, not a single
 //! `owner` field -- a personal vault, a team's org vault, and "share my
 //! stuff with Bob" are all the same `vault` + `vault_member` primitive (see
-//! `db.rs`'s schema statements). Three roles: "owner" (can invite/remove
-//! members, rename, delete), "member" (read/write content) and "viewer" (read only). The vault's
+//! `db.rs`'s schema statements). Four roles: "owner" (can invite/remove
+//! members, rename, delete), "member" (read/write content), "contributor" (read and add documents) and "viewer" (read only). The vault's
 //! creator is its first owner; anyone who invites must already be an owner,
 //! so admin rights only ever come from creating a vault or being promoted by
 //! an existing owner -- no separate "who can invite" check needed.
@@ -309,14 +309,20 @@ pub async fn default_vault_for(db: &OrgDb, user_id: &RecordId, action: Action) -
 /// The tenant schema whose `vault_member.role` accepts `viewer`.
 pub const VIEWER_SCHEMA_VERSION: i64 = 53;
 
-/// Refuses a role name that is not one, and `viewer` in an organisation whose database has not had
-/// the migration that allows it yet.
+/// The tenant schema whose `vault_member.role` accepts `contributor`.
+pub const CONTRIBUTOR_SCHEMA_VERSION: i64 = 54;
+
+/// Refuses a role name that is not one, and `viewer` or `contributor` in an organisation whose database
+/// has not had the migration that allows it yet.
 pub fn check_role(db: &OrgDb, role: &str) -> AppResult<()> {
     if !authz::valid_role(role) {
-        return Err(AppError::bad_request("role must be 'owner', 'member' or 'viewer'"));
+        return Err(AppError::bad_request("role must be 'owner', 'member', 'contributor' or 'viewer'"));
     }
     if role == "viewer" && db.schema_version() < VIEWER_SCHEMA_VERSION {
         return Err(AppError::bad_request("this organisation's database has not been updated for the viewer role yet; try again after the update"));
+    }
+    if role == "contributor" && db.schema_version() < CONTRIBUTOR_SCHEMA_VERSION {
+        return Err(AppError::bad_request("this organisation's database has not been updated for the contributor role yet; try again after the update"));
     }
     Ok(())
 }

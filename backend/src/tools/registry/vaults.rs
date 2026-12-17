@@ -153,7 +153,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
             "properties": {
                 "vault_id": {"type": "string"},
                 "email": {"type": "string"},
-                "role": {"type": "string", "enum": ["owner", "member", "viewer"], "description": "default member; viewer can read but not change the vault"},
+                "role": {"type": "string", "enum": ["owner", "member", "contributor", "viewer"], "description": "default member; contributor can read and add documents but not change anything else; viewer can read but not change the vault"},
             },
             "required": ["vault_id", "email"],
         }),
@@ -180,7 +180,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
             "properties": {
                 "vault_id": {"type": "string"},
                 "email": {"type": "string"},
-                "role": {"type": "string", "enum": ["owner", "member", "viewer"], "description": "default member; viewer can read but not change the vault"},
+                "role": {"type": "string", "enum": ["owner", "member", "contributor", "viewer"], "description": "default member; contributor can read and add documents but not change anything else; viewer can read but not change the vault"},
             },
             "required": ["vault_id", "email"],
         }),
@@ -288,7 +288,7 @@ pub(super) fn register_all(registry: &mut HashMap<&'static str, ToolSpec>) {
             "properties": {
                 "vault_id": {"type": "string"},
                 "email": {"type": "string"},
-                "role": {"type": "string", "enum": ["owner", "member", "viewer"]},
+                "role": {"type": "string", "enum": ["owner", "member", "contributor", "viewer"], "description": "contributor can read and add documents but not change anything else; viewer can read but not change the vault"},
             },
             "required": ["vault_id", "email", "role"],
         }),

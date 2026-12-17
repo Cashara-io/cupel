@@ -15626,6 +15626,7 @@
         "required": [
           "id",
           "vault",
+          "owner",
           "filename",
           "media_type",
           "size_bytes",
@@ -15670,6 +15671,10 @@
           },
           "media_type": {
             "type": "string"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Who uploaded it (a user id). A contributor manages only their own documents."
           },
           "revision": {
             "type": "integer",
@@ -21508,7 +21513,7 @@
         "properties": {
           "role": {
             "type": "string",
-            "description": "`owner`, `member` or `viewer`"
+            "description": "`owner`, `member`, `contributor` or `viewer`"
           }
         }
       },

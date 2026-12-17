@@ -27,7 +27,7 @@ Both SDKs have the same methods (Python `snake_case`, TypeScript `camelCase`).
 | `clone_vault(id, name?, kind)` | `POST /api/vaults/{id}/clone` |
 | `merge_vaults(a, b, name?, kind)` | `POST /api/vaults/merge` |
 | `list_members(id)` | `GET /api/vaults/{id}/members` |
-| `invite_member(id, email, role="member")` (`role`: `owner`, `member` or `viewer`) | `POST /api/vaults/{id}/members` |
+| `invite_member(id, email, role="member")` (`role`: `owner`, `member`, `contributor` or `viewer`) | `POST /api/vaults/{id}/members` |
 | `remove_member(id, email)` | `DELETE /api/vaults/{id}/members/{email}` |
 | `leave_vault(id)` | `POST /api/vaults/{id}/leave` |
 | `list_invitations` / `accept_invitation(id)` / `decline_invitation(id)` | `GET /api/vaults/invitations`, `POST /api/vaults/{id}/invitations/accept` and `/decline` |

@@ -52,7 +52,7 @@ pub const COPY: Stmt = Stmt::new(
 pub const REVISE: Stmt = Stmt::new(
     "documents.revise",
     "UPDATE $id SET filename = $filename, media_type = $media_type, size_bytes = $size_bytes, sha256 = $sha256, \
-     object_path = $object_path, revision = $revision, status = \"indexing\", error = NONE, updated_at = time::now() \
+     object_path = $object_path, revision = $revision, status = \"indexing\", error = NONE, owner = $new_owner, updated_at = time::now() \
      WHERE owner = $owner AND revision = $expected AND status != \"deleted\" RETURN AFTER",
 );
 
@@ -86,6 +86,8 @@ pub const CHUNK_VECTORS: Stmt = Stmt::new(
      AND source = \"documents\" AND deleted = false AND payload.document_id = $document AND payload.revision = $revision",
 );
 
+/// With `$other`, the chunks owned by anyone but `$owner` instead of `$owner`'s own (a replacement by
+/// another person moves the document to them; the old owner's chunks go).
 /// Removes a document's chunks of every revision but `$keep` (-1: none kept), or only those of revision
 /// `$only` (-1: any), and what was drawn from
 /// them, like `cache.delete_source_data` does for a whole source: the facts extracted from those chunks
@@ -95,7 +97,7 @@ pub const CHUNK_VECTORS: Stmt = Stmt::new(
 pub const DELETE_CHUNKS: Stmt = Stmt::at(
     "documents.delete_chunks",
     r#"BEGIN TRANSACTION;
-        LET $records = (SELECT VALUE id FROM cache_record WHERE owner = $owner AND source = "documents"
+        LET $records = (SELECT VALUE id FROM cache_record WHERE (($other = false AND owner = $owner) OR ($other = true AND owner != $owner)) AND source = "documents"
             AND payload.document_id = $document AND payload.revision != $keep AND ($only < 0 OR payload.revision = $only)
             AND ($below < 0 OR payload.revision < $below));
         LET $mems = (SELECT id, subject, vault FROM memory WHERE source IN $records);
@@ -113,6 +115,18 @@ pub const DELETE_CHUNKS: Stmt = Stmt::at(
         RETURN { records: array::len($records), memories: array::len($ids), deleted: (SELECT VALUE [<string> id, <string> vault] FROM $mems) };
         COMMIT TRANSACTION;"#,
     11, // BEGIN 0, four LETs 1 to 4, six writes 5 to 10, RETURN 11
+);
+
+/// Whether anything was built from a document's chunks (of any revision, whoever owns them): memories
+/// citing one, relations extracted from one, links to or from one. 0 when nothing was. (Values imported
+/// from a CSV are `ontology.has_imported_values`.)
+pub const DEPENDENTS: Stmt = Stmt::at(
+    "documents.dependents",
+    r#"LET $records = (SELECT VALUE id FROM cache_record WHERE source = "documents" AND payload.document_id = $document);
+       RETURN array::len((SELECT id FROM memory WHERE source IN $records LIMIT 1))
+            + array::len((SELECT id FROM relates_to WHERE source IN $records LIMIT 1))
+            + array::len((SELECT id FROM linked_to WHERE in IN $records OR out IN $records LIMIT 1));"#,
+    1,
 );
 
 pub const ALL: &[&Stmt] = &[
@@ -136,4 +150,5 @@ pub const ALL: &[&Stmt] = &[
     &CHUNKS_TO_COPY,
     &CHUNK_VECTORS,
     &DELETE_CHUNKS,
+    &DEPENDENTS,
 ];

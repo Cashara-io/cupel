@@ -204,6 +204,8 @@ pub struct DocumentOut {
     pub id: String,
     /// The vault (memory space) the document is in.
     pub vault: String,
+    /// Who uploaded it (a user id). A contributor manages only their own documents.
+    pub owner: String,
     pub filename: String,
     pub media_type: String,
     pub size_bytes: i64,
@@ -235,6 +237,7 @@ impl From<&DocRow> for DocumentOut {
             download_url: download_path(&id),
             id,
             vault: r.vault.to_string(),
+            owner: r.owner.to_string(),
             filename: r.filename.clone(),
             media_type: r.media_type.clone(),
             size_bytes: r.size_bytes,
@@ -355,6 +358,43 @@ async fn load(db: &OrgDb, user: &RecordId, id: &RecordId, include_deleted: bool,
         Err(e) if e.code == ErrorCode::VaultForbidden => Err(not_found()),
         Err(e) => Err(e),
     }
+}
+
+/// A document `user` may replace, reindex or delete: anyone who may write the vault's content, and a
+/// contributor for the documents they uploaded themselves. A contributor acting on someone else's
+/// document is refused with the contributor message (they can read it, so it is not "not found").
+async fn load_managed(db: &OrgDb, user: &RecordId, id: &RecordId, include_deleted: bool) -> AppResult<DocRow> {
+    authz::require_scope(Action::WriteMemories.scope())?;
+    let doc = fetch(db, id, include_deleted).await?;
+    match authz::authorize(db, user, Action::WriteMemories, &doc.vault).await {
+        Ok(_) => Ok(doc),
+        Err(e) if e.code == ErrorCode::VaultForbidden => {
+            if doc.owner == *user && authz::authorize(db, user, Action::UploadDocuments, &doc.vault).await.is_ok() {
+                // replacing, re-indexing or deleting drops the chunks and what was drawn from them: not
+                // a contributor's call once others built on the document
+                if has_dependents(db, &doc).await? {
+                    return Err(AppError::coded(ErrorCode::VaultForbidden, "this document has data others built from it; ask a member to remove it"));
+                }
+                return Ok(doc);
+            }
+            // a deleted document is not the caller's to learn about
+            if doc.status != "deleted" && authz::role_of(db, user, &doc.vault).await? == Some(authz::Role::Contributor) {
+                return Err(e);
+            }
+            Err(not_found())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether anything was built from `doc`: values an import wrote, or memories, relations or links that
+/// cite one of its chunks.
+async fn has_dependents(db: &OrgDb, doc: &DocRow) -> AppResult<bool> {
+    if crate::ontology::tabular::has_imported_values(db, &doc.id).await? {
+        return Ok(true);
+    }
+    let mut res = q::DEPENDENTS.on(db).bind(("document", doc.id.to_string())).await?;
+    Ok(res.take::<Option<i64>>(q::DEPENDENTS.slot)?.unwrap_or(0) > 0)
 }
 
 /// The documents of `vault_id` (the caller's default vault when omitted), or with `all_vaults` and no
@@ -632,12 +672,12 @@ pub async fn upload_checked<G, F: std::future::Future<Output = AppResult<G>>>(
 ) -> AppResult<DocumentOut> {
     let db = &state.db;
     let previous = match &up.replace {
-        Some(id) => Some(load(db, user, &parse_id(id)?, false, Action::WriteMemories).await?),
+        Some(id) => Some(load_managed(db, user, &parse_id(id)?, false).await?),
         None => None,
     };
     let vault = match &previous {
         Some(p) => p.vault.clone(),
-        None => target_vault(db, user, up.vault.as_deref(), Action::WriteMemories).await?,
+        None => target_vault(db, user, up.vault.as_deref(), Action::UploadDocuments).await?,
     };
     let filename = clean_filename(&up.filename)?;
     let media = validate(&state.settings, &filename, up.media_type.as_deref(), &up.bytes)?;
@@ -645,9 +685,10 @@ pub async fn upload_checked<G, F: std::future::Future<Output = AppResult<G>>>(
     let sha = sha256_hex(&up.bytes);
     let size = up.bytes.len() as i64;
 
-    // a new revision stays with the document's owner, whose chunks it replaces
+    // a replacement belongs to whoever publishes it (so its chunks are extracted as them); the previous
+    // owner's chunks are retired by the indexing job
     let (id, revision, owner) = match &previous {
-        Some(p) => (p.id.clone(), p.revision + 1, p.owner.clone()),
+        Some(p) => (p.id.clone(), p.revision + 1, user.clone()),
         None => (RecordId::from_table_key("document", new_key()), 1, user.clone()),
     };
     let path = object_path(&vault, &key_of(&id), revision, &filename);
@@ -662,11 +703,10 @@ pub async fn upload_checked<G, F: std::future::Future<Output = AppResult<G>>>(
 
     let written: AppResult<Vec<DocRow>> = async {
         let mut res = match &previous {
-            None => q::CREATE.on(db).bind(("vault", vault.clone())),
-            Some(p) => q::REVISE.on(db).bind(("revision", revision)).bind(("expected", p.revision)),
+            None => q::CREATE.on(db).bind(("vault", vault.clone())).bind(("owner", owner.clone())),
+            Some(p) => q::REVISE.on(db).bind(("revision", revision)).bind(("expected", p.revision)).bind(("owner", p.owner.clone())).bind(("new_owner", owner.clone())),
         }
         .bind(("id", id.clone()))
-        .bind(("owner", owner.clone()))
         .bind(("filename", filename.clone()))
         .bind(("media_type", media.to_string()))
         .bind(("size_bytes", size))
@@ -703,7 +743,7 @@ pub async fn upload_checked<G, F: std::future::Future<Output = AppResult<G>>>(
 /// text is extracted). The chunks of the previous revision stay searchable until it is ready.
 pub async fn reindex(state: &OrgState, user: &RecordId, id: &str) -> AppResult<DocumentOut> {
     let db = &state.db;
-    let doc = load(db, user, &parse_id(id)?, false, Action::WriteMemories).await?;
+    let doc = load_managed(db, user, &parse_id(id)?, false).await?;
     require_storage(state)?;
     let mut res = q::REVISE
         .on(db)
@@ -716,6 +756,7 @@ pub async fn reindex(state: &OrgState, user: &RecordId, id: &str) -> AppResult<D
         .bind(("object_path", doc.object_path.clone()))
         .bind(("revision", doc.revision + 1))
         .bind(("expected", doc.revision))
+        .bind(("new_owner", doc.owner.clone()))
         .await?;
     let row: DocRow = res.take::<Vec<DocRow>>(0)?.into_iter().next().ok_or_else(|| AppError::coded(ErrorCode::DbConflict, "the document changed meanwhile; retry"))?;
     enqueue_index(state, &row).await?;
@@ -725,7 +766,7 @@ pub async fn reindex(state: &OrgState, user: &RecordId, id: &str) -> AppResult<D
 /// Revoke first (the row reads as deleted and its chunks leave retrieval in one transaction), then the
 /// object, then the row. A failure part way leaves a `deleted` row; deleting again finishes it.
 pub async fn delete(state: &OrgState, user: &RecordId, id: &str) -> AppResult<DocumentDeleted> {
-    let doc = load(&state.db, user, &parse_id(id)?, true, Action::WriteMemories).await?;
+    let doc = load_managed(&state.db, user, &parse_id(id)?, true).await?;
     let removed = purge(&state.db, &doc, !state.settings.documents_backend.is_empty()).await?;
     crate::changes::record(&state.db, &doc.vault, crate::changes::DELETED, crate::changes::DOCUMENT, &doc.id).await;
     Ok(DocumentDeleted { deleted: true, chunks: int(&removed, "records"), memories: int(&removed, "memories") })
@@ -735,6 +776,7 @@ pub async fn delete(state: &OrgState, user: &RecordId, id: &str) -> AppResult<Do
 async fn purge(db: &OrgDb, doc: &DocRow, objects: bool) -> AppResult<Value> {
     q::MARK_DELETED.on(db).bind(("id", doc.id.clone())).bind(("owner", doc.owner.clone())).await?.check()?;
     let removed = remove_chunks(db, &doc.owner, &doc.id, -1, -1, -1).await?;
+    remove_other_owners_chunks(db, &doc.owner, &doc.id).await?;
     crate::ontology::tabular::delete_imported_values(db, &doc.id).await?;
     if objects {
         delete_object(db, &doc.object_path).await?;
@@ -841,6 +883,16 @@ pub async fn copy_vault_documents(db: &OrgDb, owner: &RecordId, src: &RecordId, 
 /// Removes `doc`'s chunks: all but revision `keep`, or only revision `only`, or only revisions older
 /// than `below` (each `-1` when unused).
 async fn remove_chunks(db: &OrgDb, owner: &RecordId, doc: &RecordId, keep: i64, only: i64, below: i64) -> AppResult<Value> {
+    remove_chunks_of(db, owner, doc, keep, only, below, false).await
+}
+
+/// The chunks of `doc` owned by anyone but `owner`: what a previous owner indexed, once the document
+/// belongs to someone else.
+async fn remove_other_owners_chunks(db: &OrgDb, owner: &RecordId, doc: &RecordId) -> AppResult<Value> {
+    remove_chunks_of(db, owner, doc, -1, -1, -1, true).await
+}
+
+async fn remove_chunks_of(db: &OrgDb, owner: &RecordId, doc: &RecordId, keep: i64, only: i64, below: i64, other: bool) -> AppResult<Value> {
     let mut res = crate::tx::with_retry(|| async {
         q::DELETE_CHUNKS
             .on(db)
@@ -849,6 +901,7 @@ async fn remove_chunks(db: &OrgDb, owner: &RecordId, doc: &RecordId, keep: i64, 
             .bind(("keep", keep))
             .bind(("only", only))
             .bind(("below", below))
+            .bind(("other", other))
             .await
     })
     .await?;
@@ -953,6 +1006,8 @@ pub async fn index_job(state: AppState, job: Job) -> Result<(), JobError> {
     // removing older chunks is right whatever happens meanwhile (a newer revision is never touched).
     if status == "ready" {
         remove_chunks(&state.db, &owner, &doc.id, -1, -1, doc.revision).await.map_err(finish_err)?;
+        // chunks a previous owner indexed (the document was replaced by someone else)
+        remove_other_owners_chunks(&state.db, &owner, &doc.id).await.map_err(finish_err)?;
     }
     let current = finish(&state, &owner, &doc, status, error, n).await?;
     // Current and failed: nothing of it stays searchable. Overtaken by a newer revision meanwhile
@@ -964,6 +1019,9 @@ pub async fn index_job(state: AppState, job: Job) -> Result<(), JobError> {
     };
     if let Some((keep, only)) = remove {
         remove_chunks(&state.db, &owner, &doc.id, keep, only, -1).await.map_err(finish_err)?;
+        if current {
+            remove_other_owners_chunks(&state.db, &owner, &doc.id).await.map_err(finish_err)?;
+        }
     }
     match err {
         Some(e) => Err(finish_err(e)),

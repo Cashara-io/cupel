@@ -125,7 +125,9 @@ pub async fn ingest(
             {
                 report.errors.push(format!("embed {}: {}", rec.id, e.message));
             }
-            if changed {
+            // no job for a record whose owner cannot write entities to its vault (a contributor's document); a
+            // failed lookup queues it anyway, and the job checks again
+            if changed && crate::jobs::handlers::owner_may_extract(db, owner, rec.vault.as_ref()).await.unwrap_or(true) {
                 crate::jobs::handlers::enqueue_extract(state, owner, &rec.id, &rec.content_hash).await;
             }
         }

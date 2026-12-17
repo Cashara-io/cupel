@@ -199,7 +199,7 @@ export class Eunomia {
     return (await this.request<{ results: Member[] }>("GET", `/api/vaults/${enc(vaultId)}/members`)).results;
   }
 
-  /** POST /api/vaults/{id}/members. role is "owner", "member" or "viewer". */
+  /** POST /api/vaults/{id}/members. role is "owner", "member", "contributor" or "viewer". */
   inviteMember(vaultId: string, email: string, role = "member"): Promise<InviteResult> {
     return this.request("POST", `/api/vaults/${enc(vaultId)}/members`, { email, role });
   }
