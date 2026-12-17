@@ -686,7 +686,7 @@ pub async fn list(db: &OrgDb, control: &ControlDb, user: &RecordId, vault: &Reco
         .map(|r| DreamRun {
             id: r.id.to_string(),
             user_email: emails.iter().find(|e| e.id == r.user).map(|e| e.email.clone()),
-            can_undo: r.undone_at.is_none() && (owner || &r.user == user),
+            can_undo: r.undone_at.is_none() && (owner || (&r.user == user && authz::permits(scope.role(), Action::WriteMemories))),
             user_id: r.user.to_string(),
             started_at: rfc3339(&r.started_at),
             ends_at: rfc3339(&r.ends_at),

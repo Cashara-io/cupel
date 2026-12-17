@@ -722,6 +722,19 @@ fn note_relations(
     raw["links"] = json!(links.into_iter().map(|(target,rel)| json!({"target":target,"rel":rel})).collect::<Vec<_>>());
 }
 
+/// The connector's routed default vault for Drive files, only where its owner may write (an owner or a
+/// member). Anywhere else (a contributor's or viewer's membership, a vault they left) the file goes to
+/// their personal vault, as the connector's other records do.
+pub async fn routed_vault(db: &crate::pool::OrgDb, owner: &surrealdb::types::RecordId, routing: &Value) -> AppResult<Option<String>> {
+    let Some(v) = routing["default_vault"].as_str().map(str::to_string) else { return Ok(None) };
+    let writable = crate::vaults::service::writable_vault_ids(db, owner).await?;
+    if crate::rid::parse(v.trim()).is_ok_and(|r| writable.contains(&r)) {
+        return Ok(Some(v));
+    }
+    tracing::warn!(vault = v, "drive routing skipped: the connector's owner cannot write to that vault");
+    Ok(None)
+}
+
 /// Publish Drive bytes through the existing document service. Retry by stable cache identity.
 pub async fn store_documents(
     state: &crate::state::OrgState,
@@ -776,6 +789,7 @@ pub async fn store_documents(
         {
             old
         } else {
+            let routed = routed_vault(&state.db, owner, &row.routing).await?;
             crate::documents::upload_checked(
                 state,
                 owner,
@@ -784,7 +798,7 @@ pub async fn store_documents(
                     media_type: Some(s(&document, "/media_type").into()),
                     bytes,
                     replace: previous,
-                    vault: row.routing["default_vault"].as_str().map(str::to_string),
+                    vault: routed,
                 },
                 || async {
                     let guard = publishing.lock().await;

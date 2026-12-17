@@ -493,6 +493,10 @@ pub async fn members(db: &OrgDb, vaults: &[RecordId]) -> AppResult<Vec<MemberRow
 /// `chat_available` is true, else the longest-standing owner. `known` remembers each user's answer.
 pub async fn pick_owner(state: &OrgState, members: &[&MemberRow], known: &mut HashMap<String, bool>) -> (Option<RecordId>, bool) {
     for m in members {
+        // the job writes the space's report: never as someone who cannot write to it (a viewer, a contributor)
+        if !crate::authz::permits(crate::authz::Role::parse(&m.role), Action::WriteMemories) {
+            continue;
+        }
         let key = m.user.to_string();
         let chat = match known.get(&key) {
             Some(c) => *c,

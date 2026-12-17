@@ -91,8 +91,8 @@ pub const EXPORT_PRUNE: Stmt = Stmt::new("subject.export_prune", "DELETE subject
 
 // ------------------------------------------------------------------ org database: erasure
 
-/// Who else can read each space: every active membership that is not the subject's, owners first, then
-/// the longest-standing. People with an erasure open, or under a legal hold, still count: a space they
+/// Who else can read each space: every active membership that is not the subject's, the
+/// longest-standing first within a role (the caller orders the roles: owners, members, viewers). People with an erasure open, or under a legal hold, still count: a space they
 /// share with the subject stays, with their content (they only cannot inherit the subject's rows).
 pub const OTHER_MEMBERS: Stmt = Stmt::new(
     "subject.other_members",

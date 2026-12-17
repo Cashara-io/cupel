@@ -74,6 +74,12 @@ pub const MEMBERSHIP_ANY: Stmt =
 pub const ACCESSIBLE_IDS: Stmt =
     Stmt::new("vaults.accessible_ids", r#"SELECT vault FROM vault_member WHERE user = $user AND status = "active""#);
 
+/// The vaults `$user` may write to: active memberships that are not a viewer's.
+pub const WRITABLE_IDS: Stmt = Stmt::new(
+    "vaults.writable_ids",
+    r#"SELECT vault FROM vault_member WHERE user = $user AND status = "active" AND role IN ["owner", "member"]"#,
+);
+
 /// Active memberships, including the ownership and vault age used to choose a Personal default.
 pub const MY_MEMBERSHIPS: Stmt = Stmt::new(
     "vaults.my_memberships",

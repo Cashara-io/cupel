@@ -911,6 +911,17 @@ fn bad(out: &mut ImportOut, line: u64, column: Option<&str>, error: String) {
     }
 }
 
+/// Whether an import of `document` wrote any value (false on a database before migration 0034).
+pub async fn has_imported_values(db: &OrgDb, document: &RecordId) -> AppResult<bool> {
+    match q::HAS_IMPORTED_VALUES.on(db).bind(("document", document.clone())).await {
+        Err(e) if no_ontology_table(&e) => Ok(false),
+        res => {
+            let rows: Vec<Value> = res?.check()?.take(0)?;
+            Ok(!rows.is_empty())
+        }
+    }
+}
+
 /// Drops the values an import of `document` wrote, when the document is deleted. Best effort on a
 /// database before migration 0034, which has none.
 pub async fn delete_imported_values(db: &OrgDb, document: &RecordId) -> AppResult<()> {

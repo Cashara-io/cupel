@@ -294,6 +294,9 @@ pub async fn refusal(db: &OrgDb, user: &RecordId, who: &Caller, tool: &str, meta
     if crate::authz::ensure_member(db, user, &meta.vault).await.is_err() {
         return Some("you are not a member of the vault the secret is in".into());
     }
+    if crate::authz::ensure_writer(db, user, &meta.vault).await.is_err() {
+        return Some("viewers of the vault the secret is in cannot use it".into());
+    }
     if who.vault.as_ref().is_some_and(|v| *v != meta.vault) {
         return Some("this credential is restricted to another vault".into());
     }

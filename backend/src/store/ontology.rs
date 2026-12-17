@@ -627,6 +627,8 @@ pub const IMPORT_PROGRESS: Stmt = Stmt::new("ontology.import_progress",
     COMMIT TRANSACTION;"#);
 
 /// The values a deleted document's import wrote go with it.
+/// Whether a document's import wrote any value.
+pub const HAS_IMPORTED_VALUES: Stmt = Stmt::new("ontology.has_imported_values", "SELECT id FROM entity_property WHERE source = $document LIMIT 1");
 pub const DELETE_IMPORTED_VALUES: Stmt = Stmt::new("ontology.delete_imported_values", "DELETE entity_property WHERE source = $document");
 
 /// Dataset metadata without entity/link profiling or unrelated properties.
@@ -725,4 +727,5 @@ pub const ALL: &[&Stmt] = &[
     &IMPORT_SUMMARY,
     &IMPORT_PROGRESS,
     &DELETE_IMPORTED_VALUES,
+    &HAS_IMPORTED_VALUES,
 ];

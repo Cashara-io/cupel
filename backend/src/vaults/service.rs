@@ -2,8 +2,8 @@
 //! that more than one user can belong to. Access is membership, not a single
 //! `owner` field -- a personal vault, a team's org vault, and "share my
 //! stuff with Bob" are all the same `vault` + `vault_member` primitive (see
-//! `db.rs`'s schema statements). Two roles only: "owner" (can invite/remove
-//! members, rename, delete) and "member" (read/write content). The vault's
+//! `db.rs`'s schema statements). Four roles: "owner" (can invite/remove
+//! members, rename, delete), "member" (read/write content), "contributor" (read and add documents) and "viewer" (read only). The vault's
 //! creator is its first owner; anyone who invites must already be an owner,
 //! so admin rights only ever come from creating a vault or being promoted by
 //! an existing owner -- no separate "who can invite" check needed.
@@ -269,6 +269,21 @@ pub async fn accessible_vault_ids(db: &OrgDb, user_id: &RecordId) -> AppResult<V
     Ok(rows.into_iter().map(|r| r.vault).filter(|v| only.as_ref().is_none_or(|o| o == v)).collect())
 }
 
+/// The vaults `user_id` may write to: the ones they belong to as an owner or a member, not as a
+/// viewer. For paths that file data into a vault without going through `authz::authorize`.
+pub async fn writable_vault_ids(db: &OrgDb, user_id: &RecordId) -> AppResult<Vec<RecordId>> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Row {
+        vault: RecordId,
+    }
+    let mut res = store::vaults::WRITABLE_IDS.on(db)
+        .bind(("user", user_id.clone()))
+        .await?;
+    let rows: Vec<Row> = res.take(0)?;
+    let only = authz::restricted_vault()?;
+    Ok(rows.into_iter().map(|r| r.vault).filter(|v| only.as_ref().is_none_or(|o| o == v)).collect())
+}
+
 /// `user_id`'s personal vault -- the implicit scope for any tool call that
 /// doesn't pass `vault_id`, so existing single-user callers need no changes.
 pub async fn default_vault_id(db: &OrgDb, user_id: &RecordId) -> AppResult<RecordId> {
@@ -278,6 +293,38 @@ pub async fn default_vault_id(db: &OrgDb, user_id: &RecordId) -> AppResult<Recor
         return Ok(only);
     }
     personal_vault_id(db, user_id).await
+}
+
+/// [`default_vault_id`] for a call that will do `action` there. The personal vault is the user's own;
+/// a vault-restricted token's vault is any vault its user belongs to, so the role is checked: a
+/// viewer's token defaults to a vault it may read, never one it may write.
+pub async fn default_vault_for(db: &OrgDb, user_id: &RecordId, action: Action) -> AppResult<RecordId> {
+    let vault = default_vault_id(db, user_id).await?;
+    if authz::restricted_vault()?.is_some() {
+        authz::authorize(db, user_id, action, &vault).await?;
+    }
+    Ok(vault)
+}
+
+/// The tenant schema whose `vault_member.role` accepts `viewer`.
+pub const VIEWER_SCHEMA_VERSION: i64 = 53;
+
+/// The tenant schema whose `vault_member.role` accepts `contributor`.
+pub const CONTRIBUTOR_SCHEMA_VERSION: i64 = 54;
+
+/// Refuses a role name that is not one, and `viewer` or `contributor` in an organisation whose database
+/// has not had the migration that allows it yet.
+pub fn check_role(db: &OrgDb, role: &str) -> AppResult<()> {
+    if !authz::valid_role(role) {
+        return Err(AppError::bad_request("role must be 'owner', 'member', 'contributor' or 'viewer'"));
+    }
+    if role == "viewer" && db.schema_version() < VIEWER_SCHEMA_VERSION {
+        return Err(AppError::bad_request("this organisation's database has not been updated for the viewer role yet; try again after the update"));
+    }
+    if role == "contributor" && db.schema_version() < CONTRIBUTOR_SCHEMA_VERSION {
+        return Err(AppError::bad_request("this organisation's database has not been updated for the contributor role yet; try again after the update"));
+    }
+    Ok(())
 }
 
 /// The user's own personal vault, whatever the credential is restricted to. The
@@ -670,6 +717,7 @@ async fn invite_member_inner(
     role: &str,
 ) -> AppResult<InviteOut> {
     authz::authorize(db, user_id, Action::Invite, vault_id).await?;
+    check_role(db, role)?;
 
     let invitee = user_in_org(db, control, email)
         .await?
@@ -751,9 +799,7 @@ async fn add_member_inner(
 ) -> AppResult<MemberOut> {
     authz::check_vault(vault_id)?;
     authz::require_scope(crate::scopes::VAULTS_ADMIN)?;
-    if role != "owner" && role != "member" {
-        return Err(AppError::bad_request("role must be 'owner' or 'member'"));
-    }
+    check_role(db, role)?;
     let owner = authz::role_of(db, &user.id, vault_id).await? == Some(authz::Role::Owner);
     if !owner && crate::org_admin::may_administer_members(control, user).await.is_err() {
         return Err(AppError::coded(ErrorCode::VaultForbidden, format!("not an owner of vault {}", vault_id.to_string())));
@@ -1035,9 +1081,7 @@ pub async fn set_member_role(db: &OrgDb, control: &ControlDb, user_id: &RecordId
 
 async fn set_member_role_inner(db: &OrgDb, control: &ControlDb, user_id: &RecordId, vault_id: &RecordId, email: &str, role: &str) -> AppResult<MemberOut> {
     authz::authorize(db, user_id, Action::SetRole, vault_id).await?;
-    if role != "owner" && role != "member" {
-        return Err(AppError::bad_request("role must be 'owner' or 'member'"));
-    }
+    check_role(db, role)?;
     let target_id = user_in_org(db, control, email).await?.ok_or_else(|| AppError::bad_request(format!("no user with email '{email}'")))?;
     let m = membership_any_status(db, vault_id, &target_id)
         .await?

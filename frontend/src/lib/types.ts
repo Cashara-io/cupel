@@ -234,7 +234,7 @@ export type EntityGraphNode = { id: string; kind: EntityKind; name: string; owne
 export type EntityGraphEdge = { source: string; target: string; label: string; owner_email: string | null };
 export type EntityGraph = { nodes: EntityGraphNode[]; edges: EntityGraphEdge[] };
 
-export type VaultRole = "owner" | "member";
+export type VaultRole = "owner" | "member" | "contributor" | "viewer";
 export type VaultKind = "personal" | "org";
 
 export type Vault = {

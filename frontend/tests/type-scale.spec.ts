@@ -16,7 +16,7 @@ const connector: Connector = {
   routing: { rules: [] }, routing_fields: [],
 };
 const sampleDocument: DocumentOut = {
-  id: "document:notes", vault: space.id, filename: "field-notes.md", media_type: "text/markdown",
+  id: "document:notes", vault: space.id, owner: "user:me", filename: "field-notes.md", media_type: "text/markdown",
   size_bytes: 240, status: "ready", chunk_count: 2, revision: 1,
   sha256: "1234567890abcdef".repeat(4), created_at: "2026-11-10T00:00:00Z", updated_at: "2026-11-10T00:00:00Z",
   download_url: "/api/documents/document%3Anotes/download",

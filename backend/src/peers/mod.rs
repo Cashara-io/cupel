@@ -797,7 +797,7 @@ pub async fn forget(db: &OrgDb, row: &LinkRow) -> AppResult<()> {
 
 /// "Sync now": runs a guest's exchange at once (a host just reports: its guest calls in).
 pub async fn sync_now(state: &OrgState, user: &RecordId, key: &str) -> AppResult<PeerOut> {
-    let row = link_for(state, user, key, Action::ReadMemories).await?;
+    let row = link_for(state, user, key, Action::WriteMemories).await?;
     if row.direction == GUEST {
         sync::sync_link(state, key).await?;
     }
@@ -818,7 +818,7 @@ pub struct VerifyOut {
 
 /// Recomputes this side's digest, and the other side's when this is the guest.
 pub async fn verify(state: &OrgState, user: &RecordId, key: &str) -> AppResult<VerifyOut> {
-    let row = link_for(state, user, key, Action::ReadMemories).await?;
+    let row = link_for(state, user, key, Action::WriteMemories).await?;
     let (local, items) = sync::digest(&state.db, &row.vault).await?;
     let remote = if row.direction == GUEST {
         let (v, _) = sync::call(state, &row, serde_json::json!({ "op": "verify" })).await.map_err(|e| e.into_app())?;

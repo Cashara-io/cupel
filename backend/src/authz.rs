@@ -1,7 +1,7 @@
 //! Authorization in one place. Two independent questions, both answered here:
 //!
 //! 1. What may this *vault role* do? ([`permits`], an exhaustive matrix over
-//!    owner and member, applied by [`authorize`].)
+//!    owner, member and viewer, applied by [`authorize`].)
 //! 2. What may this *credential* do? A personal access token carries scopes and
 //!    an optional vault restriction. The gate (`gate.rs`) puts the request's
 //!    [`Caller`] in a task-local, and [`authorize`] and the vault lookups read
@@ -28,6 +28,40 @@ use crate::store;
 pub enum Role {
     Owner,
     Member,
+    /// Reads a vault and uploads documents to it; changes nothing else, and manages only their own uploads.
+    Contributor,
+    /// Reads a vault and nothing else: cannot change what it holds, copy it or share it.
+    Viewer,
+}
+
+/// The role names a `vault_member` row may hold.
+pub const ROLE_NAMES: [&str; 4] = ["owner", "member", "contributor", "viewer"];
+
+/// Whether `name` is a role an owner may give someone.
+pub fn valid_role(name: &str) -> bool {
+    ROLE_NAMES.contains(&name)
+}
+
+impl Role {
+    /// A stored role name. An unknown name is a viewer, the role with the fewest rights.
+    pub fn parse(name: &str) -> Role {
+        match name {
+            "owner" => Role::Owner,
+            "member" => Role::Member,
+            "contributor" => Role::Contributor,
+            _ => Role::Viewer,
+        }
+    }
+
+    /// Owners first, viewers last: the order to prefer people in when someone has to take a vault over.
+    pub fn rank(self) -> u8 {
+        match self {
+            Role::Owner => 0,
+            Role::Member => 1,
+            Role::Contributor => 2,
+            Role::Viewer => 3,
+        }
+    }
 }
 
 /// Everything a caller can ask to do to a vault.
@@ -35,6 +69,8 @@ pub enum Role {
 pub enum Action {
     ReadMemories,
     WriteMemories,
+    /// Add a document to a vault (and manage one's own). A contributor holds this and nothing else that writes.
+    UploadDocuments,
     ListMembers,
     ManageMembers,
     Invite,
@@ -54,9 +90,10 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action::ReadMemories,
         Action::WriteMemories,
+        Action::UploadDocuments,
         Action::ListMembers,
         Action::ManageMembers,
         Action::Invite,
@@ -75,7 +112,7 @@ impl Action {
     pub fn scope(self) -> &'static str {
         match self {
             Action::ReadMemories | Action::ListMembers => scopes::MEMORY_READ,
-            Action::WriteMemories => scopes::MEMORY_WRITE,
+            Action::WriteMemories | Action::UploadDocuments => scopes::MEMORY_WRITE,
             Action::ManageMembers
             | Action::Invite
             | Action::Rename
@@ -92,15 +129,13 @@ impl Action {
 }
 
 /// The role matrix. Owners administer; members read and write content and may
-/// clone, merge from, list and leave a vault they belong to.
+/// clone, merge from, list and leave a vault they belong to; contributors read
+/// and add documents, nothing else; viewers may only read it, list its members and leave.
 pub fn permits(role: Role, action: Action) -> bool {
     match action {
-        Action::ReadMemories
-        | Action::WriteMemories
-        | Action::ListMembers
-        | Action::Clone
-        | Action::Merge
-        | Action::Leave => true,
+        Action::ReadMemories | Action::ListMembers | Action::Leave => true,
+        Action::UploadDocuments => matches!(role, Role::Owner | Role::Member | Role::Contributor),
+        Action::WriteMemories | Action::Clone | Action::Merge => matches!(role, Role::Owner | Role::Member),
         Action::ManageMembers | Action::Invite | Action::Rename | Action::Delete | Action::SetRole | Action::DecideOntology | Action::ManageSettings | Action::Export => role == Role::Owner,
     }
 }
@@ -333,7 +368,7 @@ pub(crate) async fn role_of(db: &OrgDb, user: &RecordId, vault: &RecordId) -> Ap
         .bind(("user", user.clone()))
         .await?;
     let rows: Vec<RoleRow> = res.take(0)?;
-    Ok(rows.into_iter().next().map(|r| if r.role == "owner" { Role::Owner } else { Role::Member }))
+    Ok(rows.into_iter().next().map(|r| Role::parse(&r.role)))
 }
 
 /// 403 unless `user` is an active member of `vault`. Not an authorization of
@@ -345,6 +380,23 @@ pub async fn ensure_member(db: &OrgDb, user: &RecordId, vault: &RecordId) -> App
     }
 }
 
+/// The refusal a contributor gets for anything but adding documents.
+pub fn contributor_message(vault: &RecordId) -> String {
+    format!("contributors can add documents to vault {} but not change anything else", vault.to_string())
+}
+
+/// 403 unless `user` is an active member of `vault` who may change what it holds (an owner or a
+/// member, not a viewer). Like [`ensure_member`], it checks no token scope: use it where a path
+/// that is not a vault action still writes into a vault or acts with what the vault holds.
+pub async fn ensure_writer(db: &OrgDb, user: &RecordId, vault: &RecordId) -> AppResult<()> {
+    match role_of(db, user, vault).await? {
+        Some(role) if permits(role, Action::WriteMemories) => Ok(()),
+        Some(Role::Contributor) => Err(AppError::coded(ErrorCode::VaultForbidden, contributor_message(vault))),
+        Some(_) => Err(AppError::coded(ErrorCode::VaultForbidden, format!("viewers can read vault {} but not change it", vault.to_string()))),
+        None => Err(AppError::coded(ErrorCode::VaultForbidden, format!("not a member of vault {}", vault.to_string()))),
+    }
+}
+
 /// The one gate for acting on a vault: the credential's scope and vault
 /// restriction, then the user's active role against the matrix.
 pub async fn authorize(db: &OrgDb, user: &RecordId, action: Action, vault: &RecordId) -> AppResult<VaultScope> {
@@ -352,6 +404,10 @@ pub async fn authorize(db: &OrgDb, user: &RecordId, action: Action, vault: &Reco
     check_vault(vault)?;
     match role_of(db, user, vault).await? {
         Some(role) if permits(role, action) => Ok(VaultScope { vault: vault.clone(), role }),
+        Some(Role::Contributor) if permits(Role::Member, action) => Err(AppError::coded(ErrorCode::VaultForbidden, contributor_message(vault))),
+        Some(Role::Viewer) if permits(Role::Member, action) => {
+            Err(AppError::coded(ErrorCode::VaultForbidden, format!("viewers can read vault {} but not change it", vault.to_string())))
+        }
         _ if permits(Role::Member, action) => {
             Err(AppError::coded(ErrorCode::VaultForbidden, format!("not a member of vault {}", vault.to_string())))
         }
@@ -384,29 +440,48 @@ mod tests {
     }
 
     #[test]
+    fn role_names_round_trip_and_unknown_names_get_the_fewest_rights() {
+        assert_eq!(Role::parse("owner"), Role::Owner);
+        assert_eq!(Role::parse("member"), Role::Member);
+        assert_eq!(Role::parse("contributor"), Role::Contributor);
+        assert_eq!(Role::parse("viewer"), Role::Viewer);
+        assert_eq!(Role::parse("nonsense"), Role::Viewer);
+        assert_eq!(Role::parse(""), Role::Viewer);
+        assert!(ROLE_NAMES.iter().all(|n| valid_role(n)));
+        assert!(!valid_role("admin") && !valid_role("Owner") && !valid_role(""));
+        assert!(Role::Owner.rank() < Role::Member.rank() && Role::Member.rank() < Role::Contributor.rank() && Role::Contributor.rank() < Role::Viewer.rank());
+    }
+
+    #[test]
     fn role_matrix() {
         use Action::*;
-        // (action, owner, member)
+        // (action, owner, member, contributor, viewer)
         let table = [
-            (ReadMemories, true, true),
-            (WriteMemories, true, true),
-            (ListMembers, true, true),
-            (ManageMembers, true, false),
-            (Invite, true, false),
-            (Rename, true, false),
-            (Delete, true, false),
-            (Clone, true, true),
-            (Merge, true, true),
-            (Leave, true, true),
-            (SetRole, true, false),
-            (DecideOntology, true, false),
-            (ManageSettings, true, false),
-            (Export, true, false),
+            (ReadMemories, true, true, true, true),
+            (WriteMemories, true, true, false, false),
+            (UploadDocuments, true, true, true, false),
+            (ListMembers, true, true, true, true),
+            (ManageMembers, true, false, false, false),
+            (Invite, true, false, false, false),
+            (Rename, true, false, false, false),
+            (Delete, true, false, false, false),
+            (Clone, true, true, false, false),
+            (Merge, true, true, false, false),
+            (Leave, true, true, true, true),
+            (SetRole, true, false, false, false),
+            (DecideOntology, true, false, false, false),
+            (ManageSettings, true, false, false, false),
+            (Export, true, false, false, false),
         ];
         assert_eq!(table.len(), Action::ALL.len(), "every action is in the table");
-        for (action, owner, member) in table {
+        for (action, owner, member, contributor, viewer) in table {
             assert_eq!(permits(Role::Owner, action), owner, "owner {action:?}");
             assert_eq!(permits(Role::Member, action), member, "member {action:?}");
+            assert_eq!(permits(Role::Contributor, action), contributor, "contributor {action:?}");
+            assert_eq!(permits(Role::Viewer, action), viewer, "viewer {action:?}");
+            // each role holds nothing the one above it lacks
+            assert!(!viewer || contributor, "viewer exceeds contributor on {action:?}");
+            assert!(!contributor || member, "contributor exceeds member on {action:?}");
         }
     }
 
@@ -414,6 +489,7 @@ mod tests {
     fn action_scopes() {
         assert_eq!(Action::ReadMemories.scope(), scopes::MEMORY_READ);
         assert_eq!(Action::WriteMemories.scope(), scopes::MEMORY_WRITE);
+        assert_eq!(Action::UploadDocuments.scope(), scopes::MEMORY_WRITE);
         for a in [Action::Invite, Action::Rename, Action::Delete, Action::Clone, Action::Merge, Action::ManageMembers, Action::SetRole, Action::ManageSettings, Action::Export] {
             assert_eq!(a.scope(), scopes::VAULTS_ADMIN, "{a:?}");
         }

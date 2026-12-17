@@ -150,6 +150,11 @@ async fn extract_record(state: AppState, job: Job) -> Result<(), JobError> {
     if rec.deleted {
         return Ok(());
     }
+    // the owner may no longer (or never could) write to the vault the record is filed in: nothing to extract
+    if !owner_may_extract(db, &job.owner, rec.vault.as_ref()).await? {
+        tracing::info!(record = record_id, "extract skipped: the record's owner cannot write entities to its vault");
+        return Ok(());
+    }
     let occurred_at = rec.occurred_at.as_ref().and_then(crate::sources::base::datetime_to_chrono).map(|d| d.to_rfc3339());
     // facts go to the vault the record is filed in (routing), the owner's personal vault when none
     let owner_name = extract::app_settings_row(db, &job.owner).await.map(|r| r.owner_name).unwrap_or_default();
@@ -306,6 +311,15 @@ fn supersede_job_keyed(org: crate::pool::OrgId, owner: &RecordId, subject: &Reco
     NewJob::new(kind::SUPERSEDE, owner.clone(), key)
         .in_org(org)
         .payload(json!({ "subject": subject.to_string(), "memory": memory.to_string() }))
+}
+
+/// Whether `owner` may write entities into the vault a record is filed in (`None`: their personal
+/// vault, always). Extraction writes as the record's owner, so a record whose owner may only read or
+/// add documents there (a viewer, a contributor, or someone who left) is never extracted. Reads the
+/// role from the database, not from a request: jobs run with no caller.
+pub async fn owner_may_extract(db: &crate::pool::OrgDb, owner: &RecordId, vault: Option<&RecordId>) -> crate::error::AppResult<bool> {
+    let Some(vault) = vault else { return Ok(true) };
+    Ok(crate::authz::role_of(db, owner, vault).await?.is_some_and(|r| crate::authz::permits(r, crate::authz::Action::WriteMemories)))
 }
 
 /// Queue entity extraction for a freshly written cache record. `hash` is its content hash, so an

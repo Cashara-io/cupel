@@ -1321,6 +1321,10 @@ export type DocumentOut = {
     indexed_at?: string | null;
     media_type: string;
     /**
+     * Who uploaded it (a user id). A contributor manages only their own documents.
+     */
+    owner: string;
+    /**
      * Bumped by a re-upload or a re-index; chunks name the revision they came from.
      */
     revision: number;
@@ -3910,7 +3914,7 @@ export type RoleChange = {
 
 export type RoleRequest = {
     /**
-     * `owner` or `member`
+     * `owner`, `member`, `contributor` or `viewer`
      */
     role: string;
 };

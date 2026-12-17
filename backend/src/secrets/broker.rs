@@ -135,6 +135,9 @@ async fn refusal(state: &OrgState, user: &User, who: &authz::Caller, tool: &str,
     if authz::ensure_member(&state.db, &user.id, &row.vault).await.is_err() {
         return Some("you are not a member of the vault the reference is bound to".into());
     }
+    if authz::ensure_writer(&state.db, &user.id, &row.vault).await.is_err() {
+        return Some("viewers of the vault the reference is bound to cannot use it".into());
+    }
     if who.vault.as_ref().is_some_and(|v| *v != row.vault) {
         return Some("this credential is restricted to another vault".into());
     }

@@ -15,7 +15,7 @@ HTML locally to explore components, switch themes and export the diagram.
 ## Vaults define the memory boundary
 
 Every user has a personal vault. Project/team vaults use kind `org`, with
-owner and member roles. Active membership is checked on reads and writes;
+owner, member, contributor and viewer roles (a contributor can read and upload documents, a viewer can only read). Active membership is checked on reads and writes;
 a pending invitation gives no access. Relations and entity merges stay
 inside their vault.
 

@@ -239,6 +239,7 @@ function SpaceChip({ vault }: { vault: Vault | undefined }) {
 
 function DocumentPanel({ id, chunk, vaults, onClose }: { id: string; chunk: string | null; vaults: Map<string, Vault>; onClose: () => void }) {
   const query = useDocument(id);
+  const meId = useMe().data?.id;
   const reindex = useReindexDocument();
   const [busy, setBusy] = useState<"download" | "export" | null>(null);
   const [error, setError] = useState<Failure | null>(null);
@@ -287,6 +288,9 @@ function DocumentPanel({ id, chunk, vaults, onClose }: { id: string; chunk: stri
     );
   }
   const doc = detail.document;
+  // owners and members manage any document; a contributor only their own; a viewer none (the server decides too)
+  const role = vaults.get(doc.vault)?.role;
+  const canManage = role === undefined || role === "owner" || role === "member" || (role === "contributor" && doc.owner === meId);
   const chars = Array.from(detail.text);
   return (
     <section className="task-panel p-5 flex flex-col gap-4 min-w-0" aria-labelledby="document-title" data-testid="document-panel">
@@ -339,12 +343,14 @@ function DocumentPanel({ id, chunk, vaults, onClose }: { id: string; chunk: stri
           <FileCodeIcon {...ICON} aria-hidden />
           {busy === "export" ? "Preparing…" : "Export"}
         </button>
-        <button type="button" onClick={runReindex} disabled={reindex.isPending || doc.status === "indexing"} className="btn btn-sm">
-          <ArrowClockwiseIcon {...ICON} aria-hidden />
-          Re-index
-        </button>
+        {canManage && (
+          <button type="button" onClick={runReindex} disabled={reindex.isPending || doc.status === "indexing"} className="btn btn-sm">
+            <ArrowClockwiseIcon {...ICON} aria-hidden />
+            Re-index
+          </button>
+        )}
         <span className="flex-1" />
-        <DeleteDocument doc={doc} onDeleted={onClose} />
+        {canManage && <DeleteDocument doc={doc} onDeleted={onClose} />}
       </div>
       {error && <ErrorLine error={error} />}
 
@@ -426,6 +432,8 @@ function Documents() {
   const maxBytes = list?.max_bytes ?? null;
   const storageOff = list !== undefined && !list.storage;
   const isAdmin = useMe().data?.is_admin ?? false;
+  // a viewer cannot add documents to the space they picked; the server refuses it too
+  const canUpload = picked?.role !== "viewer";
   const select = (id: string | null) => {
     const next = new URLSearchParams(params.toString());
     if (id) next.set("id", id); else { next.delete("id"); next.delete("chunk"); }
@@ -446,7 +454,7 @@ function Documents() {
         title="Documents"
         intro="Files your AI apps can search across your memory spaces."
         actions={
-          !storageOff && <button type="button" onClick={() => input.current?.click()} disabled={storageOff} className="btn btn-primary">
+          !storageOff && canUpload && <button type="button" onClick={() => input.current?.click()} disabled={storageOff} className="btn btn-primary">
             <UploadSimpleIcon {...ICON} aria-hidden />
             Upload
           </button>
@@ -476,7 +484,7 @@ function Documents() {
       ) : (
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] items-start">
         <div className="flex flex-col gap-6 min-w-0">
-          <DropZone maxBytes={maxBytes} disabled={list === undefined} into={picked} onFiles={uploads.add} />
+          <DropZone maxBytes={maxBytes} disabled={list === undefined || !canUpload} into={picked} onFiles={uploads.add} />
           <UploadRows rows={uploads.rows} onDismiss={uploads.dismiss} />
 
           <section className="flex flex-col gap-2.5" aria-labelledby="documents-title">
