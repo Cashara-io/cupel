@@ -146,6 +146,7 @@ their local-dev defaults in production:
 | `EUNOMIA_DECISION_API_KEY` | blank | Separate provider key. Blank or whitespace disables decisions. Never reuses `OPENAI_API_KEY`. |
 | `EUNOMIA_DECISION_BASE_URL` | provider default | Base including `/v1`: `https://api.openai.com/v1` or `https://api.typesafe.ai/v1`. Appends `/decisions` or `/systemone`. No credentials, query or fragment. |
 | `EUNOMIA_CHAT_MODEL_TIMEOUT_SECS` | `90` | How long one model call in the in-app chat may take, its streamed reply included. Past it the chat stops the turn with an error and the thread stays usable |
+| `EUNOMIA_RECALL_ARM_DEADLINE_MS` | `4000` | How long each part of a recall (keyword, graph, and the query embedding behind semantic search) may take before it is skipped and the answer says so (`incomplete`). Raise it if your embedding provider answers slowly, for example `10000`. Whole milliseconds from `500` to `60000`; anything else keeps `4000`. A request's own `deadline_ms` still wins when it is shorter |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | only needed for browsers calling the backend port directly; the bundled frontend goes through its own `/api` proxy |
 | `FRONTEND_URL` | `http://localhost:3000` | same as above (this is what `CORS_ALLOWED_ORIGINS` defaults from in `docker-compose.yml`) |
 | `SESSION_TTL_DAYS` | `30` | Browser sessions expire this many days after last use (extended at most once an hour). The session cookie itself also carries a hard 90 day limit. |

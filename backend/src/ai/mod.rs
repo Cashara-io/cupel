@@ -361,6 +361,17 @@ impl From<AppError> for EmbedError {
     }
 }
 
+/// How long a provider asked callers to wait after a 429 or 503: the `Retry-After` header in whole
+/// seconds, else the `retryDelay` that Google's error body carries (`"retryDelay": "44s"`).
+fn retry_after_secs(header: Option<&str>, body: &str) -> Option<u64> {
+    if let Some(secs) = header.and_then(|h| h.trim().parse::<u64>().ok()) {
+        return Some(secs);
+    }
+    let after_key = body.split("\"retryDelay\"").nth(1)?;
+    let number: String = after_key.chars().take(24).skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    number.parse::<f64>().ok().filter(|s| s.is_finite()).map(|s| s.ceil() as u64)
+}
+
 impl EmbedError {
     fn into_app(self) -> AppError {
         match self {
@@ -606,12 +617,18 @@ impl Grant {
             })?;
         let status = resp.status();
         if !status.is_success() {
+            let wait = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).map(str::to_owned);
             let text = resp.text().await.unwrap_or_default();
             meter.discard();
             if matches!(status.as_u16(), 400 | 422) {
                 return Err(EmbedError::Refused { status, text });
             }
-            return Err(AppError::internal(format!("OpenAI embeddings HTTP {status}: {text}")).into());
+            let mut e = AppError::internal(format!("OpenAI embeddings HTTP {status}: {text}"));
+            if matches!(status.as_u16(), 429 | 503) {
+                // the background embed job waits at least this long before it asks again
+                e.retry_after_secs = retry_after_secs(wait.as_deref(), &text);
+            }
+            return Err(e.into());
         }
         let reply: Reply<T> = resp.json().await.map_err(|e| AppError::internal(format!("invalid OpenAI embeddings response: {e}")))?;
         // an embeddings usage with only `total_tokens` is all input
@@ -690,6 +707,21 @@ mod tests {
         assert_eq!(estimate_tokens(4), 2);
         // 4,000 bytes of English is about 1,000 tokens; we count 1,334
         assert_eq!(estimate_tokens(4_000), 1_334);
+    }
+
+    #[test]
+    fn a_rate_limit_tells_how_long_to_wait_in_either_place_providers_put_it() {
+        // the standard header wins
+        assert_eq!(retry_after_secs(Some("30"), "{}"), Some(30));
+        assert_eq!(retry_after_secs(Some(" 7 "), r#""retryDelay": "44s""#), Some(7));
+        // Google's body, which has no header: `"retryDelay": "44s"` (rounded up if it has a fraction)
+        let google = r#"{"error": {"code": 429, "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "44s"}]}}"#;
+        assert_eq!(retry_after_secs(None, google), Some(44));
+        assert_eq!(retry_after_secs(None, r#""retryDelay": "44.4839s""#), Some(45));
+        // a date-form header, a body without the key, and a key without a number say nothing
+        assert_eq!(retry_after_secs(Some("Wed, 21 Oct 2026 07:28:00 GMT"), "{}"), None);
+        assert_eq!(retry_after_secs(None, r#"{"error": "slow down"}"#), None);
+        assert_eq!(retry_after_secs(None, r#""retryDelay": "soon", and then a long stretch of text before 99"#), None);
     }
 
     #[test]
